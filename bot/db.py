@@ -33,6 +33,7 @@ class DB:
         self.c = sqlite3.connect(path, isolation_level=None)
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("PRAGMA synchronous=NORMAL")
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
         for table, default in (("tests", 0), ("students", 0)):

@@ -3,6 +3,7 @@ import json
 import logging
 
 from aiogram import F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -10,8 +11,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
 from . import grading as g
-from . import seed
-from .app import B_REFRESH, App, e, ikb
+from . import health, seed
+from .app import B_GROUPS, B_REFRESH, B_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -37,7 +38,7 @@ async def start(m: Message, command: CommandObject, state: FSMContext, app: App)
             rows = [[(s["name"], f"me:{s['id']}:{grp['code']}")] for s in free[:90]]
             return await m.answer(f"Assalomu alaykum! «{e(grp['name'])}» guruhi. Ro‘yxatdan o‘zingizni tanlang:",
                                   reply_markup=ikb(*rows, [("Ro‘yxatda yo‘qman", f"new:{grp['code']}")]))
-        return await ask_name(m, state, grp)
+        return await ask_name(m, state, grp, app.cfg.admins)
     if command.args and not grp:
         await m.answer("Bu havola eskirgan yoki noto‘g‘ri. Ustozdan yangi havola so‘rang.")
     if st:
@@ -62,11 +63,11 @@ def admin_help(app):
     return "\n\n".join(out)
 
 
-async def ask_name(m, state, grp):
+async def ask_name(m, state, grp, admins=()):
     await state.set_state(Join.name)
     await state.update_data(code=grp["code"])
     await m.answer(f"«{e(grp['name'])}» guruhi. Familiya va ismingizni yozing (masalan: Karimova Malika).",
-                   reply_markup=ReplyKeyboardRemove())
+                   reply_markup=None if m.chat.id in admins else ReplyKeyboardRemove())
 
 
 @r.callback_query(F.data.startswith("new:"))
@@ -74,7 +75,7 @@ async def cb_new(c: CallbackQuery, state: FSMContext, app: App):
     await c.answer()
     grp = app.db.one("SELECT * FROM groups WHERE code=?", c.data[4:])
     if grp and not app.db.by_tg(c.from_user.id):
-        await ask_name(c.message, state, grp)
+        await ask_name(c.message, state, grp, app.cfg.admins)
 
 
 @r.callback_query(F.data.startswith("me:"))
@@ -116,6 +117,12 @@ async def refresh(m: Message, app: App):
 @r.message(Command("myid"))
 async def myid(m: Message):
     await m.answer(f"Telegram ID: <code>{m.from_user.id}</code>")
+
+
+@r.message(Command("holat"))
+async def holat(m: Message, app: App):
+    if m.from_user.id in app.cfg.admins:
+        await m.answer(await health.text(app.bot))
 
 
 @r.message(Command("kalit"))
@@ -209,8 +216,11 @@ async def submit(m: Message, d, app: App):
 
 @r.message(Join.name, F.text)
 async def join_name(m: Message, state: FSMContext, app: App):
+    if m.from_user.id in app.cfg.admins and m.text in (B_TESTS, B_GROUPS, "📝 Testlar"):
+        await state.clear()
+        raise SkipHandler       # ustoz menyuni bosdi: ism emas
     name = " ".join(m.text.split())
-    if m.text.startswith("/") or len(name.split()) < 2 or len(name) > 60:
+    if name in (B_TESTS, B_GROUPS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
         return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
     grp = app.db.one("SELECT * FROM groups WHERE code=?", (await state.get_data())["code"])
     if grp and not app.db.by_tg(m.from_user.id):

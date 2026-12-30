@@ -33,13 +33,13 @@ class S(StatesGroup):
     key = State()
 
 
-async def show(c: CallbackQuery, text, kb):
+async def show(c: CallbackQuery, text, kb, toast=None):
+    await c.answer(toast)       # avval tugma «o‘ylab turishi» to‘xtaydi
     try:
         await c.message.edit_text(text, reply_markup=kb)
     except TelegramBadRequest as ex:
         if "not modified" not in str(ex):
             await c.message.answer(text, reply_markup=kb)
-    await c.answer()
 
 
 def ints(c):
@@ -66,7 +66,8 @@ def group_view(app, gid):
 @r.message(F.text == B_GROUPS)
 async def m_groups(m: Message, state: FSMContext, app: App):
     await state.clear()
-    t, kb = groups_view(app)
+    grps = app.db.groups()
+    t, kb = group_view(app, grps[0]["id"]) if len(grps) == 1 else groups_view(app)
     await m.answer(t, reply_markup=kb)
 
 
@@ -205,7 +206,9 @@ def open_view(app, tid, gid):
 @r.message(F.text.in_({B_TESTS, "📝 Testlar"}))
 async def m_tests(m: Message, state: FSMContext, app: App):
     await state.clear()
-    t, kb = tests_view(app)
+    ls, grps = app.lessons(), app.db.groups()
+    # dars ham, guruh ham bitta bo‘lsa, ortiqcha bosqichsiz
+    t, kb = open_view(app, ls[0][0]["id"], grps[0]["id"]) if len(ls) == len(grps) == 1 else tests_view(app)
     await m.answer(t, reply_markup=kb)
 
 
@@ -229,7 +232,7 @@ async def c_due(c: CallbackQuery, app: App):
     tid, gid, days = ints(c)
     if app.db.test(tid):
         apply_due(app, tid, gid, None if days < 0 else app.day_end(days))
-    await show(c, *open_view(app, tid, gid))
+    await show(c, *open_view(app, tid, gid), toast="✅ Muddat qo‘yildi" if days >= 0 else "✅ Muddatsiz ochildi")
 
 
 def apply_due(app, tid, gid, due):
@@ -258,6 +261,8 @@ async def c_end(c: CallbackQuery, app: App):
             app.db.x("UPDATE opens SET due=? WHERE test_id=? AND group_id=?", now, t["id"], gid)
     await c.answer("Yakunlanmoqda…")
     await app.finish(tid, gid, "yakunlandi")
+    t, kb = open_view(app, tid, gid)
+    await c.message.answer(t, reply_markup=kb)
 
 
 @r.callback_query(F.data.startswith("r:"))

@@ -82,7 +82,7 @@ def ENVDP(app):
 
 
 def text(ms, uid=None):
-    return "\n".join(m.text for m in ms if getattr(m, "text", None) and (uid is None or getattr(m, "chat_id", uid) == uid))
+    return "\n".join(m.text for m in ms if getattr(m, "text", None) and (uid is None or getattr(m, "chat_id", None) == uid))
 
 
 def buttons(ms, uid):
@@ -276,6 +276,11 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert "1,5/2" in text(out) and "2b. siz: x, to‘g‘ri: <b>uch</b>" in text(out)
         assert not env.db.one("SELECT 1 FROM subs")
         code = env.db.groups()[0]["code"]
+        # ustoz o‘z havolasini bosib, keyin menyuni bossa, menyu ism deb olinmaydi
+        await env.say(ADMIN, f"/start {code}")
+        assert "Holat:" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
+        assert "Mening guruhim" in text(await env.say(ADMIN, B_GROUPS)) and not env.db.by_tg(ADMIN)
+        assert "Server yuklamasi" in text(await env.say(ADMIN, "/holat"))
         for uid in (10, 11, 12):
             await env.say(uid, f"/start {code}")
             if uid > 10:
@@ -286,7 +291,7 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert "2/2" in text(out) and not buttons(out, 10)
         await env.say(11, data=ans("A", "B", "F", "x", t=1))
         out = await env.tap(ADMIN, "tl")
-        assert out[0].reply_markup.inline_keyboard[0][0].callback_data == "o:1:1"
+        assert out[-1].reply_markup.inline_keyboard[0][0].callback_data == "o:1:1"
         await env.tap(ADMIN, "d:1:1:1")
         out = await env.tap(ADMIN, "end:1:1")
         rep = text(out, ADMIN)

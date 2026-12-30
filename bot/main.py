@@ -6,21 +6,34 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import LinkPreviewOptions
+from aiogram.types import ErrorEvent, LinkPreviewOptions
 
-from . import admin, config, seed, student
+from . import admin, config, health, seed, student
 from .app import App
 from .db import DB
 
 
+async def on_error(ev: ErrorEvent, app: App):
+    logging.error("xato", exc_info=ev.exception)
+    src = ev.update.message or ev.update.callback_query
+    if src:
+        text = "⚠️ Xatolik yuz berdi, qayta urinib ko‘ring."
+        if src.from_user.id in app.cfg.admins:
+            text += f"\nTafsilot: {html.escape(type(ev.exception).__name__)}: {html.escape(str(ev.exception)[:300])}"
+        await app.send(src.from_user.id, text)
+
+
 def dispatcher(app: App) -> Dispatcher:
     dp = Dispatcher(app=app)
+    dp.update.outer_middleware(health.Timing())
+    dp.errors.register(on_error)
     dp.include_routers(student.r, admin.r)
     return dp
 
 
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("aiogram.dispatcher").addHandler(health.PollLog())
     cfg = config.load()
     bot = Bot(cfg.token, default=DefaultBotProperties(
         parse_mode=ParseMode.HTML, link_preview=LinkPreviewOptions(is_disabled=True)))
