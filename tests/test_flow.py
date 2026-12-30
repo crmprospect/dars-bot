@@ -457,3 +457,85 @@ def test_parse_rejects():
 
 def test_split():
     assert all(len(p) <= 4001 for p in report.split("\n".join(["a" * 90] * 200)))
+
+
+EXAM = {"k": "test", "title": "Sertifikat 1", "exam": 1, "types": "4*32,6*3,w*4,p*5", "keys": ["A"] * 35 + ["so‘z"] * 14,
+        "topics": [[1, 35, "Yopiq"], [36, 44, "Yozma"]]}
+
+
+def exam_ans(right, t=1):
+    return ans(*[k if i < right else "B" if i < 35 else "yo‘q" for i, k in enumerate(EXAM["keys"])], t=t)
+
+
+def test_exam_all_groups_rasch(tmp_path):
+    """Milliy sertifikat: hamma guruhga birdan, bir urinish, 90% qoidasi yo‘q, natija hamma tugagach."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B")
+        for uid, name, gid in ((20, "Olimov Olim", 2), (21, "Zokirova Zuhra", 2)):
+            env.db.add_student(gid, name, uid, phone="+1")
+        out = await env.say(ADMIN, data=EXAM)
+        assert "44 savol, 49 javob" in text(out)
+        out = await env.tap(ADMIN, "ea:1:1")
+        assert all("Sertifikat 1" in text(out, u) for u in (10, 11, 20, 21)) and len(env.db.due_now(9e12)) == 2
+        url = [m for m in out if getattr(m, "chat_id", 0) == 20][0].reply_markup.keyboard[0][0].web_app.url
+        assert "x=1" in url and "p%2A5" in url
+        await env.say(ADMIN, data=TEST)             # oddiy test sertifikat testi bilan yonma-yon, bir-birini yopmaydi
+        await env.tap(ADMIN, "d:2:1:1")
+        for uid, n in ((10, 20), (20, 45), (21, 30)):
+            out = text(await env.say(uid, data=exam_ans(n)), None)
+            assert f"{n}/49" in out and "Diqqat" not in out and "tugagach chiqadi" in out and "Yozma" in out
+        assert "bir marta" in text(await env.say(20, data=exam_ans(49)))
+        assert env.db.sub(1, env.db.by_tg(20)["id"])["tries"] == 1
+        st = env.db.by_tg(10)
+        assert [o["test_id"] for o in env.db.agenda(st, time.time())[0]] == [2]
+        assert "oraliq" in text(await env.tap(ADMIN, "er:1"))
+        # bitta guruh tugadi: ball hali chiqmaydi
+        out = await env.tap(ADMIN, "end:1:1")
+        assert "qolgan guruhlar" in text(out, ADMIN) and not text(out, 10)
+        out = await env.tap(ADMIN, "ee:1")
+        rep = text(out, ADMIN)
+        assert "3/5" in rep and "JMLE" in rep and "taxminiy" in rep and "Sobirov Anvar (11-A)" in rep
+        assert sum(type(m).__name__ == "SendPhoto" for m in out) == 2
+        assert "Sertifikat balli" in text(out, 20) and "1/3" in text(out, 20) and "Olimov" not in text(out, 21)
+        assert "topshirmadingiz" in text(out, 11)
+        assert "tugagan" in text(await env.say(11, data=exam_ans(49)))
+        assert "Sertifikat balli" in text(await env.say(20, "📊 Bilim tahlilim"))
+        assert not env.db.agenda(env.db.by_tg(11), time.time())[1]      # topshirmagan qarzdor emas
+    run(go())
+
+
+def test_exam_deadline_once(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B")
+        await env.say(ADMIN, data=EXAM)
+        await env.tap(ADMIN, "ec:1")
+        await env.say(ADMIN, "31.12 23:59")
+        assert env.db.open_(1, 1)["due"] == env.db.open_(1, 2)["due"] > time.time()
+        await env.say(10, data=exam_ans(49))
+        env.db.x("UPDATE opens SET due=1")
+        k = len(env.s.sent)
+        await env.app.tick()
+        out = text(env.s.sent[k:], ADMIN)
+        assert out.count("muddat tugadi") == 1 and "Sertifikat balli chiqmadi" in out
+    run(go())
+
+
+def test_rasch_jmle():
+    import random
+    from bot import rasch
+    rnd = random.Random(1)
+    b = [rnd.gauss(0, 1) for _ in range(49)]
+    rows = [[rnd.random() < rasch._p(t, x) for x in b] for t in (rnd.gauss(0, 1) for _ in range(300))]
+    r = rasch.analyse(rows)
+    assert rasch._corr(b, r.b) > .97 and abs(sum(r.b)) < 1e-6
+    for th, row in zip(r.theta, rows):          # JMLE sharti: kutilgan ball = haqiqiy ball
+        assert 0 < sum(row) < 49 and abs(sum(rasch._p(th, x) for x in r.b) - sum(row)) < 1e-3
+    for i, x in enumerate(r.b):
+        assert abs(sum(rasch._p(th, x) for th in r.theta) - sum(row[i] for row in rows)) < 1e-2
+    m = sum(r.t) / 300
+    assert abs(m - 50) < .2
+    assert [rasch.grade(t) for t in (70, 69.9, 60, 55, 50, 46, 45.9, None)] == ["A+", "A", "B+", "B", "C+", "C", "", ""]
+    ext = rasch.analyse([[1] * 5, [0] * 5, [1, 1, 0, 0, 1]])
+    assert ext.t[0] > ext.t[2] > ext.t[1] and rasch.analyse([[1, 0]]).t == [None]

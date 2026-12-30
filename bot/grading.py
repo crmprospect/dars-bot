@@ -88,8 +88,13 @@ def weak(topics) -> list[tuple[str, int]]:
     return sorted([t for t in topics if t[1] < WEAK], key=lambda t: t[1])
 
 
+def tally(test, m) -> tuple:
+    """(ball, eng yuqori ball). Milliy sertifikat testida a va b javoblar alohida sanaladi."""
+    return (sum(m), len(m)) if test.get("exam") else (score(test["types"], m), total(test["types"]))
+
+
 def result(test, answers) -> int:
-    return pct(score(test["types"], marks(test, answers)), total(test["types"]))
+    return pct(*tally(test, marks(test, answers)))
 
 
 def path(history) -> str:
@@ -152,7 +157,7 @@ def name(t) -> str:
 
 
 def button(t, retry=False) -> str:
-    mark = "🔁 Qayta:" if retry else "✍️"
+    mark = "🔁 Qayta:" if retry else "🎓" if t.get("exam") else "✍️"
     return f"{mark} {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"{mark} {t['title']}"
 
 

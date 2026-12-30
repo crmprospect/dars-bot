@@ -11,12 +11,12 @@ from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.types import (BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
                            ReplyKeyboardMarkup, WebAppInfo)
 
-from . import grading as g
+from . import exam, grading as g
 from . import report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "4"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "5"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 
 
@@ -73,7 +73,7 @@ class App:
     def test_url(self, test, student):
         return self.cfg.web_url + "index.html?" + urlencode({
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
-            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION})
+            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, **({"x": 1} if test["exam"] else {})})
 
     def menu(self, tg_id, lesson=None):
         rows, retry = [], ()
@@ -187,6 +187,8 @@ class App:
     async def finish(self, tid, gid, why):
         """Testni guruh uchun yakunlaydi: ustozga hisobot, o‘quvchilarga shaxsiy tahlil."""
         t, grp = self.db.test(tid), self.db.group(gid)
+        if t["exam"]:
+            return await self.finish_exam(tid, [gid], why)
         if not self.db.x("UPDATE opens SET closed_at=? WHERE test_id=? AND group_id=? AND closed_at IS NULL",
                          time.time(), tid, gid).rowcount:
             return
@@ -213,6 +215,43 @@ class App:
                 await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
             await asyncio.sleep(0.05)
 
+    async def send_exam(self, chat_id, x):
+        for img in await asyncio.to_thread(exam.images, x):
+            try:
+                await self.bot.send_photo(chat_id, BufferedInputFile(img, "natija.png"))
+            except TelegramAPIError as ex:
+                log.warning("rasm ketmadi: %s", ex)
+        for part in report.split(exam.text(x)):
+            await self.send(chat_id, part)
+
+    async def finish_exam(self, tid, gids, why):
+        """Milliy sertifikat testi: Rasch natijasi oxirgi guruh ham tugagach, hammaga birdan chiqadi."""
+        t = self.db.test(tid)
+        done = [gid for gid in gids if self.db.x(
+            "UPDATE opens SET closed_at=? WHERE test_id=? AND group_id=? AND closed_at IS NULL", time.time(), tid, gid).rowcount]
+        if not done:
+            return
+        title = f"<b>{e(g.name(t))}</b>"
+        if not self.db.fully_closed(tid):
+            names = ", ".join(e(self.db.group(i)["name"]) for i in done)
+            for a in self.cfg.admins:
+                await self.send(a, f"🔒 {title}, {names}: {why}. Rasch natijasi qolgan guruhlar ham tugatgach hisoblanadi.")
+            return
+        x = exam.build(self.db, t)
+        for a in self.cfg.admins:
+            await self.send(a, f"🎓 {title}: {why}. Quyidagi natijalarni guruhga yo‘naltirishingiz mumkin.")
+            await self.send_exam(a, x)
+        for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", tid):
+            for s in self.db.students(o["group_id"]):
+                if not s["tg_id"]:
+                    continue
+                sub = self.db.sub(tid, s["id"])
+                text = self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, s["id"])) if sub else \
+                    f"🔒 {title} yakunlandi, siz topshirmadingiz."
+                for p in report.split(text):
+                    await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
+                await asyncio.sleep(0.05)
+
     def key_safe(self, t):
         gids = [o["group_id"] for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", t["id"])]
         return self.db.fully_closed(t["id"]) and all(
@@ -238,15 +277,20 @@ class App:
             "SELECT test_id, MAX(id) m FROM attempts WHERE student_id=? GROUP BY test_id ORDER BY m DESC LIMIT ?", st["id"], limit)]
         for t in [self.db.test(i) for i in reversed(ids)]:
             at = self.db.attempts(t["id"], st["id"])
+            if t["exam"]:
+                x = exam.build(self.db, t) if self.db.fully_closed(t["id"]) else None
+                out.append(f"🎓 <b>{e(g.name(t))}</b>\n" + (exam.personal(x, st["id"]) if x and x.of(st["id"]) else
+                           "Sertifikat balli test tugagach chiqadi.") + "\n\n" + self.diagnosis(t, at[-1]["topics"]))
+                continue
             out.append(f"📝 <b>{e(g.name(t))}</b>\n{g.path([a['pct'] for a in at])}\n\n"
                        + self.diagnosis(t, at[-1]["topics"], at[-2]["topics"] if len(at) > 1 else ()))
         return out
 
-    def personal(self, test, answers, show_key, state="🔒 {} yakunlandi."):
+    def personal(self, test, answers, show_key, state="🔒 {} yakunlandi.", summary=""):
         head = state.format(f"<b>{e(g.name(test))}</b>") + "\n"
         m = g.marks(test, answers)
-        ball, n, lab = g.score(test["types"], m), g.total(test["types"]), g.labels(test["types"])
-        out = [head + f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)"]
+        (ball, n), lab = g.tally(test, m), g.labels(test["types"])
+        out = [head + (summary or f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)")]
         diag = self.diagnosis(test, g.by_topic(test, m))
         if diag:
             out.append("\n" + diag)
@@ -278,8 +322,14 @@ class App:
 
     async def tick(self):
         await self.flush_levels()
+        exams = {}
         for o in self.db.due_now(time.time()):
-            await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
+            if self.db.test(o["test_id"])["exam"]:
+                exams.setdefault(o["test_id"], []).append(o["group_id"])
+            else:
+                await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
+        for tid, gids in exams.items():
+            await self.finish_exam(tid, gids, "muddat tugadi")
 
     async def scheduler(self):
         await asyncio.sleep(20)     # bot o‘chiq payt kelgan javoblar avval qabul qilinsin

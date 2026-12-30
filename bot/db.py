@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS students(
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
-  level INTEGER NOT NULL DEFAULT 0);  -- 0: darajasiz; 1, 2: bir nomli darsning darajalari
+  level INTEGER NOT NULL DEFAULT 0,   -- 0: darajasiz; 1, 2: bir nomli darsning darajalari
+  exam INTEGER NOT NULL DEFAULT 0);   -- 1: milliy sertifikat testi (bir urinish, Rasch, 90% qoidasi yo‘q)
 -- test qaysi guruhga ochilgan; due = NULL bo‘lsa muddatsiz
 CREATE TABLE IF NOT EXISTS opens(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
@@ -47,7 +48,7 @@ class DB:
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
         for table, col, kind in (("groups", "active", "INTEGER NOT NULL DEFAULT 1"), ("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
-                                 ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
+                                 ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
                                  ("subs", "first_at", "REAL")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
@@ -115,10 +116,10 @@ class DB:
                       gid, name, tg, level, phone, time.time()).lastrowid
 
     # ---- testlar
-    def add_test(self, title, types, keys, topics, level=0):
-        return self.x("INSERT INTO tests(title,types,keys,topics,created,level) VALUES(?,?,?,?,?,?)",
+    def add_test(self, title, types, keys, topics, level=0, exam=False):
+        return self.x("INSERT INTO tests(title,types,keys,topics,created,level,exam) VALUES(?,?,?,?,?,?,?)",
                       title, json.dumps(types), json.dumps(keys, ensure_ascii=False),
-                      json.dumps(topics, ensure_ascii=False), time.time(), level).lastrowid
+                      json.dumps(topics, ensure_ascii=False), time.time(), level, int(exam)).lastrowid
 
     def set_keys(self, tid, keys):
         self.x("UPDATE tests SET keys=? WHERE id=?", json.dumps(keys, ensure_ascii=False), tid)
@@ -179,7 +180,7 @@ class DB:
 
     def passed(self, t, sid) -> bool:
         b = self.best(t, sid)
-        return bool(b) and b[1] >= g.PASS
+        return bool(b) and bool(t["exam"] or b[1] >= g.PASS)
 
     def attempts(self, tid, sid):
         return [{**dict(r), "topics": json.loads(r["topics"])}
@@ -198,6 +199,10 @@ class DB:
         out, debts = [], {}
         for o in sorted(rows, key=lambda o: (g.order(o["title"]), o["level"], o["test_id"])):
             t, ser = self.test(o["test_id"]), g.series(o["title"])
+            if t["exam"]:       # bir marta, muddatida; qarz bo‘lmaydi va qarz sabab yopilmaydi
+                if not (o["closed_at"] or o["due"] and o["due"] <= now or self.sub(t["id"], st["id"])):
+                    out.append({**dict(o), "over": False, "pct": None})
+                continue
             if ser in debts or not self.applies(t, st):
                 continue
             best = self.best(t, st["id"])

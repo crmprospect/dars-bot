@@ -13,12 +13,15 @@
   <h1>Yangi test</h1>
   <h2><label for="title">Test nomi</label></h2>
   <input id="title" maxlength="60" placeholder="1-dars testi">
+  <label for="kind" style="margin-top:16px">Test turi</label>
+  <select id="kind"><option value="0">Oddiy test</option><option value="1">Milliy sertifikat testi</option></select>
+  <p class="hint" id="kindhint"></p>
+  <div id="lvbox"><label for="level">Daraja</label>
   <p class="hint">Bir darsning ikkala darajasiga bir xil nom yozing.</p>
-  <label for="level">Daraja</label>
-  <select id="level"><option value="0">Darajasiz</option><option value="1">1-daraja</option><option value="2">2-daraja</option></select>
+  <select id="level"><option value="0">Darajasiz</option><option value="1">1-daraja</option><option value="2">2-daraja</option></select></div>
   <h2>Savollar tuzilishi</h2>
   <div id="secs"></div>
-  <div class="acts-in"><button class="alt" id="addsec">Savol turi qo‘shish</button><button class="alt" id="ms">Milliy sertifikat (32+3+9)</button></div>
+  <div class="acts-in"><button class="alt" id="addsec">Savol turi qo‘shish</button></div>
   <h2>Javoblar kaliti</h2>
   <p class="hint">Yozma javobda bir nechta to‘g‘ri variant bo‘lsa, / bilan ajrating: ot/ot so‘z turkumi</p>
   <label for="paste">Kalitni birdan joylash</label>
@@ -40,6 +43,12 @@ const L = {4: "ABCD", 6: "ABCDEF"}, NAMES = {4: "A–D yopiq", 6: "A–F moslash
 let s = null;
 try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 if (!s || !Array.isArray(s.secs)) s = {title: "", secs: [["4", 30]], keys: [], tops: []};
+const MS = [["4", 32], ["6", 3], ["w", 4], ["p", 5]];     // 1–32, 33–35, 36–39, 40–44 (a va b)
+const MSTOP = [[1, 12, "Imlo, leksika va grammatika"], [13, 17, "Adabiyot nazariyasi va tarixi"], [18, 32, "Matnni o‘qib tushunish"], [33, 35, "Moslashtirish"], [36, 44, "Til va adabiyot tahlili (yozma)"]];
+if (JSON.stringify(s.secs) === '[["4",32],["6",3],["w",9]]') {     // eski tuzilishdagi qoralama
+  s.keys = s.keys.slice(0, 39).concat(s.keys.slice(39, 44).flatMap(k => [k, ""]));
+  s.secs = MS.map(x => [...x]); s.exam = 1;
+}
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const types = () => s.secs.flatMap(([t, n]) => Array(n * (t === "p" ? 2 : 1)).fill(t)).slice(0, 200);
 const labels = () => { let n = 0, h = false; return types().map(t => { h = t === "p" && !h; if (t !== "p" || h) n++; return t === "p" ? n + (h ? "a" : "b") : `${n}`; }); };
@@ -101,7 +110,16 @@ function tops() {
 $("title").value = s.title; $("title").oninput = e => { s.title = e.target.value; save(); };
 $("level").value = s.level || 0; $("level").onchange = e => { s.level = +e.target.value; save(); };
 $("addsec").onclick = () => { s.secs.push(["4", 5]); secs(); };
-$("ms").onclick = () => { s.secs = [["4", 32], ["6", 3], ["w", 9]]; secs(); };
+function kind() {
+  $("kind").value = s.exam ? 1 : 0; $("lvbox").hidden = !!s.exam;
+  $("kindhint").textContent = s.exam ? "1–32: A–D, 33–35: A–F, 36–39: bitta yozma javob, 40–44: a va b javob. Natija Rasch modelida hisoblanadi." : "";
+}
+$("kind").onchange = e => {
+  s.exam = +e.target.value;
+  if (s.exam) { s.secs = MS.map(x => [...x]); if (!s.tops.length) s.tops = MSTOP.map(x => [...x]); }
+  else if (JSON.stringify(s.tops) === JSON.stringify(MSTOP)) s.tops = [];
+  kind(); secs(); tops();
+};
 $("addtop").onclick = () => { const last = s.tops.at(-1), from = last ? last[1] + 1 : 1; s.tops.push([from, Math.min(from + 4, +labels().at(-1).replace(/\D/, "")), ""]); tops(); $("tops").lastChild.children[2].focus(); };
 $("fill").onclick = () => {
   const v = $("paste").value.toUpperCase(), ty = types(); let n = 0;
@@ -120,13 +138,13 @@ $("send").onclick = () => {
   document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", bad[i]));
   if (miss.length) return fail(`Kaliti kiritilmagan savollar: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? "…" : ""}`);
   for (const [a, b, n] of s.tops) if (!n.trim() || a < 1 || b < a || b > parseInt(lab.at(-1))) return fail(`Mavzu oralig‘ini tekshiring: ${a}–${b} ${n}`);
-  const data = JSON.stringify({k: "test", title: s.title, level: s.level || 0, types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
+  const data = JSON.stringify({k: "test", title: s.title, level: s.exam ? 0 : s.level || 0, ...(s.exam ? {exam: 1} : {}), types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
   if (new TextEncoder().encode(data).length > 4096) return fail("Ma’lumot juda uzun. Yozma javoblar yoki mavzu nomlarini qisqartiring.");
   if (!tg || !tg.platform || tg.platform === "unknown") return fail("Sahifani Telegramdagi bot tugmasi orqali oching.");
-  try { localStorage.setItem(KEY, JSON.stringify({title: "", secs: s.secs, keys: [], tops: []})); } catch (e) {}
+  try { localStorage.setItem(KEY, JSON.stringify({title: "", exam: s.exam, secs: s.secs, keys: [], tops: s.exam ? MSTOP : []})); } catch (e) {}
   tg.sendData(data);
 };
-secs(); tops();
+kind(); secs(); tops();
 if (tg) { try { tg.ready(); tg.expand(); tg.enableClosingConfirmation(); tg.disableVerticalSwipes(); } catch (e) {} }
 </script>
 </body>

@@ -215,6 +215,10 @@ async def submit(m: Message, d, app: App):
         await m.answer(text, reply_markup=app.menu(uid))
 
     if not item:
+        if test and test["exam"] and app.db.sub(test["id"], st["id"]):
+            return await refuse("Siz bu testni topshirgansiz. Milliy sertifikat testi bir marta topshiriladi.")
+        if test and test["exam"] and app.db.open_(test["id"], st["group_id"]):
+            return await refuse("Bu testning vaqti tugagan.")
         if test and app.db.passed(test, st["id"]):
             return await refuse(f"Siz bu testdan {g.PASS}% dan yuqori olgansiz, qayta topshirish shart emas.")
         if test and not app.db.open_(test["id"], st["group_id"]):
@@ -229,7 +233,7 @@ async def submit(m: Message, d, app: App):
         logging.warning("titul xato: %s", ex)
         return await refuse("Titul o‘qilmadi. «🔄 Yangilash»ni bosib, titulni qayta oching.")
     app.db.add_sub(test, st["id"], answers, at)
-    ball, n, p = g.score(test["types"], g.marks(test, answers)), g.total(test["types"]), g.result(test, answers)
+    (ball, n), p = g.tally(test, g.marks(test, answers)), g.result(test, answers)
     empty = sum(not a for a in answers)
     at_ = app.db.attempts(test["id"], st["id"])
     tries = len(at_)
@@ -237,6 +241,13 @@ async def submit(m: Message, d, app: App):
            + f".\nNatija: <b>{g.num(ball)}/{n}</b> ({p}%)" + (f"\n{g.path([a['pct'] for a in at_])}" if tries > 1 else "")
            + (f"\nBelgilanmagan javoblar: {empty}" if empty else ""))
     diag = app.diagnosis(test, at_[-1]["topics"], at_[-2]["topics"] if tries > 1 else ())
+    if test["exam"]:
+        o = app.db.open_(test["id"], st["group_id"])
+        out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
+            + (f" (sizning guruhingizda {app.fmt(o['due'])})." if o["due"] else ".")
+        for part in split(out):
+            await m.answer(part, reply_markup=app.menu(uid))
+        return
     if p >= g.PASS:
         out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎉 Test siz uchun tugadi."
         items, _ = app.db.agenda(app.db.student(st["id"]), time.time())

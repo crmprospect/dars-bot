@@ -20,7 +20,7 @@
 <dialog id="dlg">
   <h2>Javoblarni yuborasizmi?</h2>
   <p id="left"></p>
-  <p>Natija 90% dan past bo‘lsa, testni qayta ishlaysiz.</p>
+  <p id="rule">Natija 90% dan past bo‘lsa, testni qayta ishlaysiz.</p>
   <p class="err" id="err" role="alert"></p>
   <div class="acts"><button class="alt" id="no">Qaytish</button><button class="go" id="yes">Yuborish</button></div>
 </dialog>
@@ -35,6 +35,7 @@ let a = [];
 try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
 a = types.map((t, i) => typeof a[i] === "string" ? a[i] : "");
 $("title").textContent = p.get("n") || "Javoblar varaqasi";
+if (p.get("x")) $("rule").textContent = "Bu test bir marta topshiriladi. Yuborgandan keyin javobni o‘zgartirib bo‘lmaydi.";
 $("who").textContent = p.get("w") || "";
 $("all").textContent = types.length;
 

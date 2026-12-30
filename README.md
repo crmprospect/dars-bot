@@ -34,3 +34,9 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
 
 Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
+
+## Milliy sertifikat testi
+- «➕ Yangi test»da turi «Milliy sertifikat testi» qilib tanlanadi: 1–32 A–D, 33–35 A–F, 36–39 bitta yozma javob, 40–44 a va b javob (49 ta javob). Esse kirmaydi.
+- Hamma guruhga birdan ochiladi, bir marta topshiriladi, 90% qoidasi va qarz qo‘llanmaydi.
+- Oxirgi guruh tugagach hamma qatnashchi birga Rasch modelida, JMLE usulida hisoblanadi (`bot/rasch.py`): T = 50 + 10·(θ − o‘rtacha)/standart og‘ish, 0–75. A+ 70, A 65, B+ 60, B 55, C+ 50, C 46.
+- Hisobot (`bot/exam.py`): ballar jadvali, savollar qiyinligi, darajalar soni, guruhlar o‘rtachasi, KR-20.
