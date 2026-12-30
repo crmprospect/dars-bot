@@ -284,7 +284,7 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert out[-1].reply_markup.keyboard[0][1].text == both[1]        # ikkala daraja bir qatorda
         # ustoz sinovi saqlanmaydi
         out = await env.say(ADMIN, data=ans("bir", "IKKI", "x", t=2))
-        assert "1,5/2" in text(out) and "2b. siz: x, to‘g‘ri: <b>uch</b>" in text(out)
+        assert "1,5/2" in text(out) and "2b. siz: X, to‘g‘ri: <b>UCH</b>" in text(out)
         assert not env.db.one("SELECT 1 FROM subs")
         code = env.db.groups()[0]["code"]
         # ustoz o‘z havolasini bosib, keyin menyuni bossa, menyu ism deb olinmaydi
@@ -539,3 +539,22 @@ def test_rasch_jmle():
     assert [rasch.grade(t) for t in (70, 69.9, 60, 55, 50, 46, 45.9, None)] == ["A+", "A", "B+", "B", "C+", "C", "", ""]
     ext = rasch.analyse([[1] * 5, [0] * 5, [1, 1, 0, 0, 1]])
     assert ext.t[0] > ext.t[2] > ext.t[1] and rasch.analyse([[1, 0]]).t == [None]
+
+
+def test_written_answers_any_keyboard():
+    """Oʻ, Gʻ va tutuq belgisi har qanday telefonda, katta-kichik harf va bir nechta to‘g‘ri javob."""
+    import unicodedata
+    apos = "'‘’ʻʼʽ`´′‵‛ʹˈˊˋꞌ＇"
+    for a in apos:
+        for w in (f"O{a}G{a}IL", f"o{a}g{a}il", f"O{a}g{a}Il", f" o {a}g{a}il. "):
+            assert g.is_right("w", "o‘g‘il", w) and g.is_right("p", f"BOLA/O{a}G{a}IL", "OʻGʻIL"), (a, w)
+        assert g.is_right("w", "MA’NO", f"ma{a}no")
+    for w in ("Öğil", "ÕĞIL", "ÓǴIL", "ўғil", "ŌḠIL", "o''g''il", 'o"g"il', "O\u200bʻgʻil"):
+        for form in ("NFC", "NFD"):
+            assert g.is_right("w", "o‘g‘il", unicodedata.normalize(form, w)), w
+    assert not g.is_right("w", "o‘t", "ot")             # boshqa so‘z
+    for v in ("ot", "OT SOʻZ TURKUMI", "Ism"):
+        assert g.is_right("w", "OT / OT SO‘Z TURKUMI / ISM", v)
+    assert not g.is_right("w", "OT/ISM", "fe‘l")
+    t = {"types": ["w", "4"]}
+    assert g.clean_answers(t, ["oʻtkan kunlar", "a"]) == ["OʻTKAN KUNLAR", "A"]

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Javoblar varaqasi</title>
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -33,7 +33,7 @@ const labels = types.map(t => { half = t === "p" && !half; if (t !== "p" || half
 const store = `titul:${p.get("t")}:${p.get("u")}`;
 let a = [];
 try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
-a = types.map((t, i) => typeof a[i] === "string" ? a[i] : "");
+a = types.map((t, i) => typeof a[i] === "string" ? a[i].toUpperCase() : "");
 $("title").textContent = p.get("n") || "Javoblar varaqasi";
 if (p.get("x")) $("rule").textContent = "Bu test bir marta topshiriladi. Yuborgandan keyin javobni o‘zgartirib bo‘lmaydi.";
 $("who").textContent = p.get("w") || "";
@@ -49,8 +49,8 @@ types.forEach((t, i) => {
   if (t === "w" || t === "p") {
     const inp = document.createElement("input");
     inp.maxLength = 100; inp.value = a[i]; inp.placeholder = "Javobni yozing"; inp.autocomplete = "off";
-    inp.autocapitalize = "off"; inp.spellcheck = false; inp.setAttribute("aria-label", `${labels[i]}-savol javobi`);
-    inp.oninput = () => { a[i] = inp.value; q.classList.remove("miss"); save(); };
+    inp.autocapitalize = "characters"; inp.spellcheck = false; inp.setAttribute("aria-label", `${labels[i]}-savol javobi`);
+    inp.oninput = () => { a[i] = inp.value.toUpperCase(); q.classList.remove("miss"); save(); };
     q.append(inp);
   } else {
     const bs = document.createElement("div"); bs.className = "bs";

@@ -3,18 +3,23 @@
 Savol turlari: "4" = A–D, "6" = A–F, "w" = yozma javob, "p" = a va b qismli yozma savolning bir qismi.
 "p" doim juft keladi: ikki qator bitta savol (12a, 12b), har qismi yarim ball."""
 import re
+import unicodedata
 
 LETTERS = {"4": "ABCD", "6": "ABCDEF"}
 PASS = 90          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
 MAX_Q = 400
-_APOS = re.compile("[\u02bb\u02bc\u2018\u2019\u201b`\u00b4\u2032]")
-_NEW = str.maketrans({"ö": "o'", "õ": "o'", "ğ": "g'", "ş": "sh", "ç": "ch"})
+# telefon klaviaturalaridagi apostrofga o‘xshash hamma belgilar: ʻ ʼ ʽ ʹ ˈ ˊ ˋ ‘ ’ ‛ ‚ ′ ‵ ` ´ ꞌ ＇ va h.k.
+_APOS = re.compile("[\u02b9\u02bb\u02bc\u02bd\u02be\u02bf\u02c8\u02ca\u02cb\u055a\u05f3\u07f4\u2018\u2019\u201a\u201b\u2032\u2035`\u00b4\ua78b\ua78c\uff07\uff40]")
+_NEW = str.maketrans({**dict.fromkeys("öõóòôŏōőўў", "o'"), **dict.fromkeys("ğǵĝġǧģḡғ", "g'"), "ş": "sh", "ș": "sh", "ç": "ch", "ı": "i"})
+_HID = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
 
 
 def norm(s: str) -> str:
     """Yozma javobni solishtirish uchun: harf kattaligi, apostrof turi, tinish belgilari farq qilmaydi."""
-    s = _APOS.sub("'", str(s).strip().lower()).translate(_NEW)
+    s = unicodedata.normalize("NFC", _HID.sub("", str(s)).strip().lower()).replace("i\u0307", "i")
+    s = _APOS.sub("'", s).translate(_NEW)
+    s = re.sub(r"(?<=[og])\s+'(?=\w)|(?<=[og])'\s*'+|(?<=[og])[\"“”″](?=\w)", "'", s)     # «o ʻzbek», «o''zbek», «o"zbek»
     s = re.sub(r"\s*[-–—]\s*", "-", s)
     t = re.sub(r"[.,;:!?\"«»“”()]", " ", s)
     return " ".join(t.split()) or s
@@ -143,10 +148,9 @@ def clean_answers(test, raw) -> list[str]:
 
 def clean_key(typ, val, n, allow_empty=False) -> str:
     v = str(val or "").strip()[:300]
-    if typ not in "wp":
-        v = v.upper()
-        if v and v not in tuple(LETTERS[typ]):
-            raise ValueError(f"{n}-savol: «{v}» varianti yo‘q")
+    v = v.upper()       # yozma javob ham doim katta harfda saqlanadi
+    if typ not in "wp" and v and v not in tuple(LETTERS[typ]):
+        raise ValueError(f"{n}-savol: «{v}» varianti yo‘q")
     if not v and not allow_empty:
         raise ValueError(f"{n}-savol kaliti kiritilmagan")
     return v
