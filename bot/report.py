@@ -18,6 +18,9 @@ class Row:
     pct: int
     weak: list
     wrong: list
+    tries: int = 1
+    first: int = 0
+    late: bool = False
 
 
 @dataclass
@@ -32,6 +35,10 @@ class Report:
     topics: list = field(default_factory=list)    # guruh bo‘yicha (mavzu, foiz)
     hard: list = field(default_factory=list)      # (savol, to‘g‘ri yechganlar foizi)
     has_topics: bool = False
+
+    @property
+    def ok(self):
+        return sum(r.pct >= g.PASS for r in self.rows)
 
     @property
     def avg(self):
@@ -60,6 +67,8 @@ def _build(db, test, gid, students) -> Report:
     n, lab = g.total(types), g.labels(types)
     r = Report(g.name(test), db.group(gid)["name"], n, has_topics=bool(test["topics"]))
     all_marks = []
+    o = db.open_(test["id"], gid)
+    due = o and (o["due"] or o["closed_at"])
     for s in students:
         sub = db.sub(test["id"], s["id"])
         if not sub:
@@ -67,7 +76,8 @@ def _build(db, test, gid, students) -> Report:
         m = g.marks(test, sub["answers"])
         all_marks.append(m)
         r.rows.append(Row(s["name"], g.score(types, m), g.pct(g.score(types, m), n), g.weak(g.by_topic(test, m)),
-                          [i for i, ok in zip(lab, m) if not ok]))
+                          [i for i, ok in zip(lab, m) if not ok], sub["tries"],
+                          sub["first_pct"] or 0, bool(due and (sub["first_at"] or 0) > due)))
     r.rows.sort(key=lambda x: (-x.score, x.name.lower()))
     if all_marks:
         cnt = [sum(c) for c in zip(*all_marks)]
@@ -91,12 +101,18 @@ def flaw(row: Row, r: Report) -> str:
     return "Xato savollar: " + ", ".join(map(str, row.wrong))
 
 
+def note(row: Row) -> str:
+    out = [f"{row.tries}-urinish, birinchisi {row.first}%"] if row.tries > 1 else []
+    return "".join(f", {x}" for x in out + ["muddatdan keyin"] * row.late)
+
+
 def text(r: Report) -> str:
     e = html.escape
     out = [f"📊 <b>{e(r.title)}</b>, {e(r.group)}",
-           f"Topshirdi: <b>{len(r.rows)}{' kishi' if r.free else f'/{len(r.rows) + len(r.missing)}'}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>", ""]
+           f"Topshirdi: <b>{len(r.rows)}{' kishi' if r.free else f'/{len(r.rows) + len(r.missing)}'}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>",
+           f"{g.PASS}% va undan yuqori: <b>{r.ok}</b>. Qayta ishlashi kerak: <b>{len(r.rows) - r.ok}</b>", ""]
     for i, row in enumerate(r.rows, 1):
-        out.append(f"{i}. <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%)\n    {e(flaw(row, r))}")
+        out.append(f"{i}. {'✅' if row.pct >= g.PASS else '🔁'} <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%){note(row)}\n    {e(flaw(row, r))}")
     if r.missing:
         out += ["", f"❌ <b>Yubormaganlar ({len(r.missing)}):</b>"] + [f"• {e(n)}" for n in r.missing]
     low = [t for t in r.topics if t[1] < g.WEAK]
@@ -168,10 +184,10 @@ def _page(r, rows, idx, count) -> bytes:
     d.text((PAD, y), _wrap(d, sub, _f(28), W - 2 * PAD, 1)[0], font=_f(28), fill=GREY)
     y += 60
     if idx == 0:
-        cells = [("O‘rtacha", f"{r.avg}%", _color(r.avg)), ("Topshirdi", str(len(r.rows)), INK),
-                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)][:3 if r.show_missing else 2]
+        cells = [("O‘rtacha", f"{r.avg}%", _color(r.avg)), ("Topshirdi", str(len(r.rows)), INK), (f"{g.PASS}% dan o‘tdi", str(r.ok), GREEN),
+                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)][:4 if r.show_missing else 3]
         for i, (lab, val, col) in enumerate(cells):
-            x = PAD + i * (W - 2 * PAD) // 3
+            x = PAD + i * (W - 2 * PAD) // 4
             d.text((x, y), val, font=_f(56, True), fill=col)
             d.text((x, y + 68), lab, font=_f(24), fill=GREY)
         y += 128
@@ -183,7 +199,7 @@ def _page(r, rows, idx, count) -> bytes:
         d.text((W - PAD - 130, y), f"{g.num(row.score)}/{r.total}", font=_f(28), fill=INK, anchor="ra")
         d.text((W - PAD, y), f"{row.pct}%", font=_f(30, True), fill=_color(row.pct), anchor="ra")
         y += 42
-        for line in _wrap(d, flaw(row, r), _f(24), W - 2 * PAD - 64, 3):
+        for line in _wrap(d, flaw(row, r) + note(row), _f(24), W - 2 * PAD - 64, 3):
             d.text((PAD + 64, y), line, font=_f(24), fill=GREY)
             y += 32
         y += 14

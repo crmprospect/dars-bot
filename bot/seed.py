@@ -14,7 +14,7 @@ log = logging.getLogger("dars")
 
 
 def files():
-    return sorted(DIR.glob("*.enc"))
+    return sorted(DIR.glob("*.enc"), key=lambda p: g.order(p.stem))
 
 
 def waiting(app) -> bool:
@@ -30,6 +30,11 @@ def set_key(app, key: str) -> bool:
         return False
     app.db.put("seed_key", key)
     return True
+
+
+def short(names) -> str:
+    """Har darsning darajalari takrorlanmasin."""
+    return ", ".join(dict.fromkeys(n.split(" testi,")[0] for n in names))
 
 
 def load(app) -> list[str]:
@@ -65,14 +70,4 @@ def load(app) -> list[str]:
                 done.append(name)
     if done and not app.db.groups():
         app.db.add_group("Mening guruhim")
-    for x in app.lessons():
-        if any(g.name(t) in done for t in x):
-            app.open_all(x[0]["id"])
     return done
-
-
-def open_for(app, gid):
-    """Yangi guruhga tayyor darslarni ochadi."""
-    for x in app.lessons():
-        if any(app.db.get(f"seed:{t['title']}|{t['level']}") for t in x):
-            app.db.set_open(x[0]["id"], gid, None)

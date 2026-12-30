@@ -9,7 +9,7 @@ import pytest
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
-from aiogram.types import CallbackQuery, Chat, Document, File, Message, Update, User, WebAppData
+from aiogram.types import CallbackQuery, Chat, Contact, Document, File, Message, Update, User, WebAppData
 
 from bot import grading as g
 from bot import report
@@ -61,6 +61,10 @@ class Env:
         m = self.msg(uid, text, data, date)
         return await self.feed(Update(update_id=self.n, message=m))
 
+    async def phone(self, uid, owner=None):
+        m = self.msg(uid).model_copy(update={"contact": Contact(phone_number=f"99890{uid}", first_name="U", user_id=owner or uid)})
+        return await self.feed(Update(update_id=self.n, message=m))
+
     async def tap(self, uid, data):
         return await self.feed(Update(update_id=self.n, callback_query=CallbackQuery(
             id="1", from_user=User(id=uid, is_bot=False, first_name="U"), chat_instance="c",
@@ -106,8 +110,10 @@ async def setup(env, *groups):
     await env.say(ADMIN, "1. Aliyev Vali\n2. Karimova Malika\n\nSobirov Anvar")
     code = env.db.group(1)["code"]
     for uid, sid in ((10, 1), (11, 2)):
-        out = await env.say(uid, f"/start {code}")
-        assert "tanlang" in text(out)
+        assert "Telefon" in text(await env.say(uid, f"/start {code}"))
+        assert "Telefon" in text(await env.tap(uid, f"me:{sid}:{code}")) and not env.db.by_tg(uid)     # raqamsiz o‘tmaydi
+        assert "boshqa odam" in text(await env.phone(uid, 999))
+        assert "tanlang" in text(await env.phone(uid))
         await env.tap(uid, f"me:{sid}:{code}")
     return code
 
@@ -120,6 +126,7 @@ def test_full_flow(tmp_path):
     async def go():
         env = Env(tmp_path)
         code = await setup(env)
+        assert env.db.by_tg(10)["phone"] == "+9989010"
         # band ismni boshqa odam ololmaydi
         await env.tap(12, f"me:1:{code}")
         assert env.db.by_tg(12) is None
@@ -128,16 +135,18 @@ def test_full_flow(tmp_path):
         # ochilmagan testga javob o‘tmaydi
         assert "ochiq emas" in text(await env.say(10, data=ans("A", "B", "F", "x")))
         out = await env.tap(ADMIN, "d:1:1:-1")
-        assert "oldindan" in text(out, 10)
+        assert "hali qo‘yilmagan" in text(out, 10)
         url = [m for m in out if getattr(m, "chat_id", 0) == 10][0].reply_markup.keyboard[0][0].web_app.url
         assert "s=4%2A2%2C6%2A1%2Cw%2A1" in url and "Mehrob" not in url
         out = await env.say(10, data=ans("A", "B", "F", " o'tkan  KUNLAR. "))
         assert "4/4" in text(out) and "Mehrob" not in text(out)
-        assert "allaqachon" in text(await env.say(10, data=ans("A", "A", "A", "")))
+        assert "shart emas" in text(await env.say(10, data=ans("A", "A", "A", "")))
         out = await env.tap(ADMIN, "d:1:1:1")
         assert "23:59" in text(out, 11) and not text(out, 10)
         out = await env.say(11, data=ans("A", "", "C", "boshqa"))
         assert "1/4" in text(out) and "Belgilanmagan javoblar: 1" in text(out)
+        assert "Diqqat" in text(out) and "🟡" not in text(out) and "Fonetika (1–2-savollar): 50%" in text(out)
+        assert buttons(out, 11) == ["🔁 Qayta: 1-dars <testi>"]
         # muddat tugadi
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
         k = len(env.s.sent)
@@ -145,18 +154,26 @@ def test_full_flow(tmp_path):
         await env.app.tick()
         out = env.s.sent[k:]
         rep = text(out, ADMIN)
-        assert rep.count("muddat tugadi") == 1
+        assert rep.count("muddat tugadi") == 1 and "Qayta ishlashi kerak: <b>1</b>" in rep
         assert sum(type(m).__name__ == "SendPhoto" for m in out) == 1
         assert "Topshirdi: <b>2/3</b>" in rep and "Sobirov Anvar" in rep and "62%" in rep
         assert "Adabiyot &amp; nazariya 0%" in rep
-        assert "to‘g‘ri: <b>F</b>" in text(out, 11)
+        assert "Qayta ishlashingiz shart" in text(out, 11) and "to‘g‘ri:" not in text(out)
+        # muddat tugagan bo‘lsa ham qayta ishlaydi; yomonroq urinish natijani tushirmaydi
+        assert "2-urinish" in text(await env.say(11, data=ans("", "", "", "")))
+        assert env.db.best([env.db.test(1)], 2)[2] == 25
+        assert "tugadi" in text(await env.say(11, data=ans("A", "B", "F", "Mehrob")))
+        assert "3-urinish, birinchisi 25%" in text(await env.tap(ADMIN, "r:1:1"))
         # kech qolgan o‘quvchi
         await env.say(13, f"/start {code}")
-        await env.tap(13, f"me:3:{code}")
-        assert "muddat tugagan" in text(await env.say(13, data=ans("A", "B", "F", "x")))
-        # bot o‘chiq turganda muddat ichida kelgan javob qabul qilinadi
-        ok = dt.datetime.fromtimestamp(time.time() - 60, dt.timezone.utc)
-        assert "qabul qilindi" in text(await env.say(13, data=ans("A", "B", "F", "x"), date=ok))
+        await env.phone(13)
+        assert "majburiy" in text(await env.tap(13, f"me:3:{code}"))
+        assert "100%" in text(await env.say(13, data=ans("A", "B", "F", "Mehrob")))
+        assert "muddatdan keyin" in text(await env.tap(ADMIN, "r:1:1"))
+        # muddat tugagandan keyin qo‘shilgan o‘quvchiga eski test qarz bo‘lmaydi
+        await env.say(14, f"/start {code}")
+        await env.phone(14)
+        assert "ochiq test yo‘q" in text(await env.say(14, "Yangi Bola"))
     run(go())
 
 
@@ -165,6 +182,7 @@ def test_all_submitted_closes_and_key_hidden(tmp_path):
         env = Env(tmp_path)
         code = await setup(env, "11-A", "11-B")
         await env.say(13, f"/start {code}")
+        await env.phone(13)
         await env.tap(13, f"new:{code}")
         assert "to‘liq" in text(await env.say(13, "Ali"))
         await env.say(13, "Yangi Bola")
@@ -172,11 +190,10 @@ def test_all_submitted_closes_and_key_hidden(tmp_path):
         await env.say(ADMIN, data=TEST)
         await env.tap(ADMIN, "d:1:1:0")
         await env.tap(ADMIN, "d:1:2:-1")
-        await env.say(10, data=ans("A", "B", "F", "x"))
-        await env.say(11, data=ans("A", "B", "F", "x"))
-        out = await env.say(13, data=ans("B", "B", "F", "x"))
-        assert "hamma topshirdi" in text(out, ADMIN)
-        assert "Xato savollar: 1, 4" in text(out, 13) and "to‘g‘ri:" not in text(out, 13)
+        await env.say(10, data=ans("A", "B", "F", "Mehrob"))
+        await env.say(11, data=ans("A", "B", "F", "Mehrob"))
+        assert "hamma" not in text(await env.say(13, data=ans("B", "B", "F", "x")), ADMIN)
+        assert "hamma 90% dan o‘tdi" in text(await env.say(13, data=ans("A", "B", "F", "Mehrob")), ADMIN)
     run(go())
 
 
@@ -196,7 +213,7 @@ def test_admin_guard_and_key_fix(tmp_path):
         await env.tap(ADMIN, "dd:1:1")
         assert "tushunarsiz" in text(await env.say(ADMIN, "40.12"))
         assert "gacha" in text(await env.say(ADMIN, "28.02 20:00"))
-        for d in ("gl", "g:1", "gs:1", "s:1", "tl", "t:1", "o:1:1", "r:1:1", "end:1:1", "td:1", "tdd:1", "t:1", "o:1:1", "su:1", "sd:1"):
+        for d in ("gl", "g:1", "gs:1", "s:1", "tl", "tg:1", "ms:1", "x:1:1", "xa:1", "xc:1", "pv:1", "t:1", "o:1:1", "r:1:1", "end:1:1", "un:1:1", "td:1", "tdd:1", "t:1", "o:1:1", "su:1", "sd:1"):
             assert await env.tap(ADMIN, d), d
         assert not env.db.tests()
     run(go())
@@ -228,7 +245,7 @@ def test_levels_from_file(tmp_path):
         assert len(env.s.sent) == k + 1 and buttons(env.s.sent[k:], 11) == ["✍️ 1-dars <testi>, 2-daraja"]
         assert "mos emas" in text(await env.say(11, data=ans("A", "B", "F", "x")))
         assert "2/2" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
-        assert "allaqachon" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
+        assert "shart emas" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
         out = await env.say(10, data=ans("A", "B", "F", "x"))
         assert "hamma topshirdi" not in text(out)          # Sobirov hali topshirmagan
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
@@ -268,7 +285,7 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert seed.waiting(env.app)
         assert "mos kelmadi" in text(await env.say(ADMIN, "/kalit xato"))
         out = await env.say(ADMIN, f"/kalit {key.decode()}")
-        assert "Tayyor: 1-dars testi, 1-daraja" in text(out) and "t.me/dars_bot?start=" in text(out)
+        assert "Tayyor: 1-dars." in text(out) and "t.me/dars_bot?start=" in text(out)
         assert buttons(out, ADMIN) == both + ["➕ Yangi test"]
         assert out[-1].reply_markup.keyboard[0][1].text == both[1]        # ikkala daraja bir qatorda
         # ustoz sinovi saqlanmaydi
@@ -281,8 +298,10 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert "Holat:" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
         assert "Mening guruhim" in text(await env.say(ADMIN, B_GROUPS)) and not env.db.by_tg(ADMIN)
         assert "Server yuklamasi" in text(await env.say(ADMIN, "/holat"))
+        await env.tap(ADMIN, "d:1:1:-1")
         for uid in (10, 11, 12):
             await env.say(uid, f"/start {code}")
+            await env.phone(uid)
             if uid > 10:
                 await env.tap(uid, f"new:{code}")
             out = await env.say(uid, f"Familiya Ism{uid}")
@@ -299,15 +318,75 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         assert sum(type(m).__name__ == "SendPhoto" for m in out) == 2
         # qayta ishga tushish: takror qo‘shilmaydi; kalit tuzatilsa yangilanadi; o‘chirilgan test qaytmaydi
         assert seed.load(env.app) == [] and len(env.db.tests()) == 2
-        lesson[0]["keys"][0] = "C"
+        lesson[0]["keys"] = ["C", *TEST["keys"][1:]]
         (d / "1.enc").write_bytes(Fernet(key).encrypt(json.dumps(lesson).encode()))
         assert seed.load(env.app) == ["1-dars testi, 1-daraja"] and env.db.test(1)["keys"][0] == "C"
         await env.tap(ADMIN, "tdd:2")
         assert seed.load(env.app) == [] and len(env.db.tests()) == 1
         await env.tap(ADMIN, "gnew")
         await env.say(ADMIN, "Ikkinchi")
-        assert env.db.open_(1, 2)
+        assert not env.db.open_(1, 2)       # yangi guruhga ustoz o‘zi ochadi
     run(go())
+
+
+def test_many_lessons_and_debt(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B")
+        for n in (10, 2, 1):
+            await env.say(ADMIN, data={**TEST, "title": f"{n}-dars testi"})
+        good, bad = ("A", "B", "F", "Mehrob"), ("A", "B", "F", "x")
+        ids = {t["title"]: t["id"] for t in env.db.tests()}
+        d1, d2, d10 = ids["1-dars testi"], ids["2-dars testi"], ids["10-dars testi"]
+        out = await env.tap(ADMIN, "tg:1")
+        assert [r[0].text.split(":")[0] for r in out[-1].reply_markup.inline_keyboard[1:4]] == ["▫️ 1-dars", "▫️ 2-dars", "▫️ 10-dars"]
+        # uchtasi birdan, faqat 1-guruhga ochiladi; har o‘quvchiga bitta xabar
+        await env.tap(ADMIN, "ms:1")
+        assert "avval" in str(await env.tap(ADMIN, "xd:1:1")).lower()
+        for d in (d1, d2):
+            await env.tap(ADMIN, f"x:1:{d}")
+        await env.tap(ADMIN, "xa:1")
+        await env.tap(ADMIN, "xc:1")
+        out = await env.say(ADMIN, "28.02 20:00")
+        assert "1-dars: 28.02" in str(out[0].reply_markup) and len([m for m in out if m.chat_id == 10]) == 1
+        assert buttons(out, 10) == ["✍️ 1-dars testi", "✍️ 2-dars testi", "✍️ 10-dars testi"] and not env.db.open_(d1, 2)
+        # 2-darsdan 90% olmadi: 1- va 2-dars ochiq, 10-dars yopiq; Malikaga ta’sir qilmaydi
+        out = await env.say(10, data=ans(*bad, t=d2))
+        assert "Diqqat" in text(out) and buttons(out, 10) == ["✍️ 1-dars testi", "🔁 Qayta: 2-dars testi"]
+        assert "Avval «2-dars testi»" in text(await env.say(10, data=ans(*good, t=d10)))
+        assert len(env.db.agenda(env.db.by_tg(11), time.time())[0]) == 3
+        out = await env.tap(ADMIN, f"d:{d10}:1:1")
+        assert "yopiq: avval «2-dars testi»" in text(out, 10) and "yopiq" not in text(out, 11)
+        out = await env.say(10, data=ans(*good, t=d2))
+        assert "tugadi" in text(out) and buttons(out, 10) == ["✍️ 1-dars testi", "✍️ 10-dars testi"]
+        # topshirmagan o‘quvchi: muddatdan keyin shu test majburiy, keyingilari yopiq
+        await env.tap(ADMIN, f"end:{d1}:1")
+        items, debt = env.db.agenda(env.db.by_tg(11), time.time())
+        assert [o["test_id"] for o in items] == [d1] and debt["over"]
+        # adashib ochilgan test qaytarib olinsa, qarz ham yo‘qoladi
+        await env.tap(ADMIN, f"un:{d1}:1")
+        assert len(env.db.agenda(env.db.by_tg(11), time.time())[0]) == 2
+        assert "+99890" in text(await env.tap(ADMIN, "s:1"))
+    run(go())
+
+
+def test_old_database_migrates(tmp_path):
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "o.db")
+    c.executescript("""CREATE TABLE groups(id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE);
+      CREATE TABLE students(id INTEGER PRIMARY KEY, group_id INTEGER, name TEXT, tg_id INTEGER UNIQUE, active INTEGER DEFAULT 1, level INTEGER DEFAULT 0);
+      CREATE TABLE subs(test_id INTEGER, student_id INTEGER, answers TEXT, at REAL, PRIMARY KEY(test_id, student_id));
+      CREATE TABLE tests(id INTEGER PRIMARY KEY, title TEXT, types TEXT, keys TEXT, topics TEXT, created REAL, level INTEGER DEFAULT 0);
+      INSERT INTO groups VALUES(1,'G','c'); INSERT INTO students VALUES(1,1,'A B',5,1,0);
+      INSERT INTO tests VALUES(1,'1-dars','["4"]','["A"]','[]',0,0); INSERT INTO subs VALUES(1,1,'["B"]',1); PRAGMA user_version=1;""")
+    c.commit()
+    c.close()
+    db = DB(tmp_path / "o.db")
+    db.set_open(1, 1, None)
+    items, debt = db.agenda(db.by_tg(5), time.time())
+    assert debt["pct"] == 0 and db.sub(1, 1)["tries"] == 1
+    db.add_sub(db.test(1), 1, ["A"], 2)
+    assert db.agenda(db.by_tg(5), time.time()) == ([], None) and db.sub(1, 1)["tries"] == 2
 
 
 def test_shipped_files_are_encrypted():

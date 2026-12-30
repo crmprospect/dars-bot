@@ -16,8 +16,8 @@ from . import report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "3"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
-B_TESTS, B_GROUPS, B_NEW, B_REFRESH = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash"
+WEB_VERSION = "4"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish"
 
 
 def ikb(*rows):
@@ -30,6 +30,7 @@ class App:
         self.cfg, self.db, self.bot = cfg, db, bot
         self.username = ""
         self.tasks = set()
+        self.picked = {}        # ustoz bir nechta dars belgilayotganda: (ustoz, guruh) -> darslar
         self.relevel = {}       # daraja o‘zgargan o‘quvchi: (eski daraja, vaqt)
 
     def spawn(self, coro):
@@ -74,17 +75,23 @@ class App:
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
             "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION})
 
-    def menu(self, tg_id):
-        rows = []
+    def menu(self, tg_id, lesson=None):
+        rows, retry = [], False
         st = self.db.by_tg(tg_id)
         admin = tg_id in self.cfg.admins
         if admin:       # ustoz istalgan titulni ochib ko‘ra oladi
-            tests = [t for x in self.lessons()[:5] for t in x]
+            ls = self.lessons()
+            live = {o["test_id"] for o in self.db.all("SELECT DISTINCT test_id FROM opens WHERE closed_at IS NULL")}
+            tests = self.db.levels(lesson) if lesson else \
+                [t for x in ([x for x in ls if x[0]["id"] in live] or ls[-1:])[:5] for t in x]
+        elif st:
+            items, debt = self.db.agenda(st, time.time())
+            tests, retry = [self.db.test(o["test_id"]) for o in items[:20]], debt and debt["pct"] is not None
         else:
-            tests = [self.db.test(o["test_id"]) for o in self.db.pending(st, time.time())[:20]] if st else []
+            tests = []
         prev = None
         for t in tests:     # bir darsning darajalari bir qatorda
-            b = KeyboardButton(text=g.button(t), web_app=WebAppInfo(url=self.test_url(t, st)))
+            b = KeyboardButton(text=g.button(t, retry and t["title"] == debt["title"]), web_app=WebAppInfo(url=self.test_url(t, st)))
             if t["level"] and prev == t["title"]:
                 rows[-1].append(b)
             else:
@@ -95,32 +102,39 @@ class App:
             rows.append([KeyboardButton(text=B_NEW, web_app=WebAppInfo(
                 url=f"{self.cfg.web_url}ustoz.html?v={WEB_VERSION}"))])
         elif st:
+            if not st["phone"]:
+                rows.append([KeyboardButton(text=B_PHONE, request_contact=True)])
             rows.append([KeyboardButton(text=B_REFRESH)])
         return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True) if rows else None
 
     def lessons(self):
-        """Darslar, yangisi birinchi; har biri darajalar ro‘yxati."""
+        """Darslar, oxirgi dars birinchi; har biri darajalar ro‘yxati."""
         out = {}
         for t in self.db.tests():
             out.setdefault((t["title"], 0 if t["level"] else t["id"]), []).append(t)
-        return [sorted(x, key=lambda t: t["level"]) for x in out.values()]
-
-    def open_all(self, tid):
-        """Tayyor darsni hali ochilmagan guruhlarga muddatsiz ochadi va o‘quvchilarga xabar beradi."""
-        for grp in self.db.groups():
-            if not any(self.db.open_(t["id"], grp["id"]) for t in self.db.levels(tid)):
-                self.db.set_open(tid, grp["id"], None)
-                self.spawn(self.announce(tid, grp["id"]))
+        return [sorted(x, key=lambda t: t["level"]) for _, x in
+                sorted(out.items(), key=lambda i: g.order(i[0][0]), reverse=True)]
 
     def pending_text(self, st):
-        items = self.db.pending(st, time.time())
+        items, debt = self.db.agenda(st, time.time())
         if not items:
             return "Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."
-        choose = "" if st["level"] or not any(o["level"] for o in items) \
-            else "\nDarajangizni tanlang: har darsda bittasini topshirasiz."
-        lines = [f"• <b>{e(g.name(o))}</b>: " + (f"{self.fmt(o['due'])} gacha" if o["due"] else "muddat hali qo‘yilmagan")
-                 for o in items]
-        return "Ochiq testlar:\n" + "\n".join(lines) + "\n\nTitulni ochish uchun pastdagi ✍️ tugmani bosing." + choose
+        lines = []
+        for o in items:
+            if o["pct"] is not None:
+                s = f"🔁 qayta ishlash majburiy, natijangiz {o['pct']}%"
+            elif o["over"]:
+                s = "❗️ muddati o‘tgan, topshirish majburiy"
+            else:
+                s = f"{self.fmt(o['due'])} gacha" if o["due"] else "muddat hali qo‘yilmagan"
+            lines.append(f"• <b>{e(g.name(o))}</b>: {s}")
+        out = "Testlaringiz:\n" + "\n".join(lines)
+        if debt:
+            out += f"\n\n🔒 «{e(debt['title'])}»dan kamida {g.PASS}% olmaguningizcha keyingi testlar ochilmaydi."
+        out += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
+        if len({o["title"] for o in items}) < len(items):
+            out += "\nDarajangizni tanlang: har darsda bittasini topshirasiz."
+        return out
 
     # ---- yuborish
     async def send(self, chat_id, text, **kw):
@@ -133,17 +147,30 @@ class App:
                 log.warning("xabar ketmadi %s: %s", chat_id, ex)
                 return None
 
-    async def announce(self, tid, gid):
-        """Guruhdagi topshirmagan o‘quvchilarga test ochilgani yoki muddat haqida xabar."""
-        tests, o = self.db.levels(tid), self.db.open_(tid, gid)
-        when = f"Topshirish muddati: <b>{self.fmt(o['due'])}</b> gacha." if o["due"] \
-            else "Muddat hali qo‘yilmagan, oldindan yechib yuborishingiz mumkin."
+    async def announce(self, tids, gid):
+        """Guruhga ochilgan darslar yoki yangi muddat haqida har o‘quvchiga bitta xabar."""
         for s in self.db.students(gid):
-            if s["tg_id"] and self.db.missing(tests, s):
-                await self.send(s["tg_id"], f"📝 <b>{e(tests[0]['title'])}</b> ochiq.\n{when}\n\n"
-                                            "Titulni ochish uchun pastdagi ✍️ tugmani bosing.",
-                                reply_markup=self.menu(s["tg_id"]))
-                await asyncio.sleep(0.05)
+            if not s["tg_id"]:
+                continue
+            items, debt = self.db.agenda(s, time.time())
+            can, lines, locked = {o["title"] for o in items}, [], False
+            for tid in tids:
+                tests, o = self.db.levels(tid), self.db.open_(tid, gid)
+                if not tests or not o or not self.db.mine(tests, s) or self.db.passed(tests, s["id"]):
+                    continue
+                lock = tests[0]["title"] not in can
+                locked |= lock
+                lines.append(f"{'🔒' if lock else '📝'} <b>{e(tests[0]['title'])}</b>: "
+                             + (f"<b>{self.fmt(o['due'])}</b> gacha" if o["due"] else "muddat hali qo‘yilmagan"))
+            if not lines:
+                continue
+            text = "Test ochildi:\n" + "\n".join(lines)
+            if locked and debt:
+                text += f"\n\n🔒 belgisi borlari siz uchun yopiq: avval «{e(debt['title'])}»dan kamida {g.PASS}% oling."
+            if any(x[0] != "🔒" for x in lines):
+                text += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
+            await self.send(s["tg_id"], text, reply_markup=self.menu(s["tg_id"]))
+            await asyncio.sleep(0.05)
 
     async def send_report(self, chat_id, tid, gid):
         reps = report.build(self.db, self.db.levels(tid), gid)
@@ -168,26 +195,52 @@ class App:
             await self.send(a, f"🔒 <b>{e(tests[0]['title'])}</b>, {e(grp['name'])}: {why}. "
                                "Quyidagi natijalarni guruhga yo‘naltirishingiz mumkin.")
             await self.send_report(a, tid, gid)
-        # kalit boshqa guruhda test ochiq turganda ko‘rsatilmaydi
-        show_key = all(self.db.fully_closed(t["id"]) for t in tests)
+        # to‘g‘ri javoblar faqat hech kimda qayta ishlash qolmaganda ko‘rsatiladi
+        show_key = self.key_safe(tests)
         for s in self.db.students(gid):
-            if s["tg_id"]:
-                mine = [t for t in tests if self.db.sub(t["id"], s["id"])]
-                for part in [p for t in mine for p in report.split(self.personal(t, self.db.sub(t["id"], s["id"])["answers"], show_key))]:
-                    await self.send(s["tg_id"], part, reply_markup=self.menu(s["tg_id"]))
-                if self.db.missing(tests, s):
-                    await self.send(s["tg_id"], f"🔒 <b>{e(tests[0]['title'])}</b> yakunlandi.\nSiz bu testni topshirmadingiz.",
-                                    reply_markup=self.menu(s["tg_id"]))
-                await asyncio.sleep(0.05)
+            if not s["tg_id"] or not self.db.mine(tests, s):
+                continue
+            title, best = f"🔒 <b>{e(tests[0]['title'])}</b>", self.db.best(tests, s["id"])
+            if best and best[2] >= g.PASS:
+                parts = report.split(self.personal(best[0], best[1]["answers"], show_key))
+            elif best:
+                parts = [f"{title} muddati tugadi. Natijangiz {best[2]}%, {g.PASS}% kerak edi.\n"
+                         f"🔁 Qayta ishlashingiz shart: titul siz uchun ochiq. {g.PASS}% olmaguningizcha keyingi test ochilmaydi."]
+            else:
+                parts = [f"{title} muddati tugadi, siz topshirmadingiz.\n❗️ Baribir topshirishingiz shart: titul siz uchun ochiq. "
+                         f"{g.PASS}% olmaguningizcha keyingi test ochilmaydi."]
+            for p in parts:
+                await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
+            await asyncio.sleep(0.05)
+
+    def key_safe(self, tests):
+        if not all(self.db.fully_closed(t["id"]) for t in tests):
+            return False
+        gids = [o["group_id"] for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", tests[0]["id"])]
+        return all(self.db.passed(tests, s["id"]) for x in gids for s in self.db.students(x) if self.db.mine(tests, s))
+
+    def diagnosis(self, test, answers):
+        """Mavzular bo‘yicha bilim tahlili. Xato savol raqamlari aytilmaydi, faqat mavzu va uning savollari."""
+        rng = {}
+        for lo, hi, nm in test["topics"]:
+            rng.setdefault(nm, []).append(f"{lo}–{hi}" if hi > lo else str(lo))
+        tp = sorted(g.by_topic(test, g.marks(test, answers)), key=lambda t: t[1])
+        out = []
+        for head, lo, hi in (("🔴 <b>Qayta o‘rganing</b>", 0, g.WEAK), ("🟡 <b>Mustahkamlang</b>", g.WEAK, g.PASS),
+                             ("🟢 <b>Yaxshi bilasiz</b>", g.PASS, 101)):
+            rows = [f"• {e(n)} ({', '.join(rng[n])}-savollar): {p}%" for n, p in tp if lo <= p < hi]
+            if rows:
+                out.append(head + "\n" + "\n".join(rows))
+        return "📊 <b>Bilim tahlili</b>\n\n" + "\n\n".join(out) if out else ""
 
     def personal(self, test, answers, show_key, state="🔒 {} yakunlandi."):
         head = state.format(f"<b>{e(g.name(test))}</b>") + "\n"
         m = g.marks(test, answers)
         ball, n, lab = g.score(test["types"], m), g.total(test["types"]), g.labels(test["types"])
         out = [head + f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)"]
-        weak = g.weak(g.by_topic(test, m))
-        if weak:
-            out.append("\n📌 Qayta ko‘rib chiqing:\n" + "\n".join(f"• {e(n)}: {p}%" for n, p in weak))
+        diag = self.diagnosis(test, answers)
+        if diag:
+            out.append("\n" + diag)
         bad = [i for i, ok in enumerate(m) if not ok]
         if bad and show_key:
             out.append("\n❌ Xatolar:\n" + "\n".join(
@@ -211,7 +264,7 @@ class App:
                 continue
             del self.relevel[sid]
             s = self.db.student(sid)
-            if s["tg_id"] and s["level"] != old and self.db.pending(s, time.time()):
+            if s["tg_id"] and s["level"] != old and self.db.agenda(s, time.time())[0]:
                 await self.send(s["tg_id"], "Testlaringiz yangilandi.\n" + self.pending_text(s), reply_markup=self.menu(s["tg_id"]))
 
     async def tick(self):

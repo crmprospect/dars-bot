@@ -20,14 +20,14 @@
 <dialog id="dlg">
   <h2>Javoblarni yuborasizmi?</h2>
   <p id="left"></p>
-  <p>Yuborgandan keyin o‘zgartirib bo‘lmaydi.</p>
+  <p>Natija 90% dan past bo‘lsa, testni qayta ishlaysiz.</p>
   <p class="err" id="err" role="alert"></p>
   <div class="acts"><button class="alt" id="no">Qaytish</button><button class="go" id="yes">Yuborish</button></div>
 </dialog>
 <script>
 const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id);
 const p = new URLSearchParams(location.search), L = {4: "ABCD", 6: "ABCDEF"};
-const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 200) * (t === "p" ? 2 : 1)).fill(t); });
+const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 400) * (t === "p" ? 2 : 1)).fill(t); });
 let qn = 0, half = false;   // "p": a va b qismli yozma savol
 const labels = types.map(t => { half = t === "p" && !half; if (t !== "p" || half) qn++; return t === "p" ? qn + (half ? "a" : "b") : `${qn}`; });
 const store = `titul:${p.get("t")}:${p.get("u")}`;

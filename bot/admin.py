@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from . import grading as g
-from . import report, seed
+from . import report
 from .app import B_GROUPS, B_TESTS, App, e, ikb
 
 
@@ -127,7 +127,7 @@ async def c_level(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith("s:"))
 async def c_student(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
-    await show(c, f"👤 <b>{e(s['name'])}</b>", ikb(
+    await show(c, f"👤 <b>{e(s['name'])}</b>\nTelefon: {e(s['phone'] or 'hali yubormagan')}", ikb(
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],
         [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
 
@@ -149,10 +149,38 @@ def status(app, o):
 
 
 def tests_view(app):
-    grps = app.db.groups()      # guruh bitta bo‘lsa, darrov muddat sahifasi ochiladi
-    rows = [[(x[0]["title"], f"o:{x[0]['id']}:{grps[0]['id']}" if len(grps) == 1 else f"t:{x[0]['id']}")]
-            for x in app.lessons()[:60]]
-    return ("Darsni tanlang:" if rows else "Hali test yo‘q. «➕ Yangi test» tugmasini bosing."), ikb(*rows)
+    grps = app.db.groups()
+    if len(grps) == 1:
+        return group_tests(app, grps[0]["id"])
+    if grps:
+        return "Qaysi guruh uchun?", ikb(*[[(x["name"], f"tg:{x['id']}")] for x in grps])
+    rows = [[(x[0]["title"], f"t:{x[0]['id']}")] for x in reversed(app.lessons()[:80])]
+    return ("Darsni tanlang:" if rows else "Hali test yo‘q."), ikb(*rows)
+
+
+def group_tests(app, gid):
+    grp, rows = app.db.group(gid), []
+    for x in reversed(app.lessons()[:80]):
+        o = app.db.open_(x[0]["id"], gid)
+        mark = "▫️" if not o else "🔒" if o["closed_at"] else "🟢"
+        rows.append([(f"{mark} {x[0]['title'].removesuffix(' testi')}: {status(app, o)}", f"o:{x[0]['id']}:{gid}")])
+    many = [("☑️ Bir nechtasini tanlash", f"ms:{gid}")] if len(rows) > 1 else []
+    return (f"👥 <b>{e(grp['name'])}</b>\nDarsni bosib, muddat qo‘ying. Ochmaguningizcha test o‘quvchilarga ko‘rinmaydi."
+            if rows else "Hali test yo‘q."), ikb(many, *rows, [("⬅️ Guruhlar", "tl")] if len(app.db.groups()) > 1 else [])
+
+
+def pick_view(app, uid, gid):
+    sel, ids, rows = app.picked.setdefault((uid, gid), set()), [], []
+    for x in reversed(app.lessons()[:80]):
+        tid = x[0]["id"]
+        ids.append(tid)
+        rows.append((f"{'✅' if tid in sel else '⬜️'} {x[0]['title'].removesuffix(' testi')}", f"x:{gid}:{tid}"))
+    sel &= set(ids)
+    due = [[("Bugun 23:59", f"xd:{gid}:0"), ("Ertaga 23:59", f"xd:{gid}:1"), ("Indinga 23:59", f"xd:{gid}:2")],
+           [("📅 Boshqa sana", f"xc:{gid}"), ("Muddatsiz ochish", f"xd:{gid}:-1")]] if sel else []
+    return (f"👥 <b>{e(app.db.group(gid)['name'])}</b>\nKerakli darslarni belgilang, keyin muddatni bosing. Belgilandi: {len(sel)}",
+            ikb(*[rows[i:i + 2] for i in range(0, len(rows), 2)],
+                [("Hammasini belgilash" if len(sel) < len(ids) else "Belgilarni olish", f"xa:{gid}")], *due, [("⬅️ Orqaga", f"tg:{gid}")]))
 
 
 def test_view(app, tid):
@@ -178,7 +206,7 @@ def test_view(app, tid):
         rows.append([(f"{x['name']}: {status(app, app.db.open_(tid, x['id']))} ({done}/{need})", f"o:{tid}:{x['id']}")])
     text += "\nGuruhni tanlab, testni oching yoki muddat qo‘ying." if rows else "\nAvval «Guruhlar» bo‘limida guruh oching."
     return text, ikb(*rows, *[[("🔑 Kalit" + lab, f"k:{x['id']}"), ("🗑 O‘chirish" + lab, f"td:{x['id']}")]
-                              for x in tests for lab in [f" ({x['level']}-daraja)" if x["level"] else ""]], [("⬅️ Testlar", "tl")])
+                              for x in tests for lab in [f" ({x['level']}-daraja)" if x["level"] else ""]], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Testlar", "tl")])
 
 
 def open_view(app, tid, gid):
@@ -188,10 +216,15 @@ def open_view(app, tid, gid):
     tests = app.db.levels(tid)
     st = [s for s in app.db.students(gid) if app.db.mine(tests, s)]
     miss = [s["name"] for s in st if app.db.missing(tests, s)]
+    best = [(s["name"], b) for s in st if (b := app.db.best(tests, s["id"]))]
+    redo = [(n, b) for n, b in best if b[2] < g.PASS]
     text = (f"📝 <b>{e(t['title'])}</b>, {e(grp['name'])}\nHolat: <b>{status(app, o)}</b>\n"
-            f"Topshirdi: {len(st) - len(miss)}/{len(st)}")
+            f"Topshirdi: {len(st) - len(miss)}/{len(st)}, {g.PASS}% dan o‘tdi: {len(best) - len(redo)}")
+    if redo:
+        text += "\n\n🔁 Qayta ishlashi kerak:\n" + "\n".join(
+            f"• {e(n)}: {b[2]}% ({b[1]['tries']}-urinish)" for n, b in redo[:40])
     if miss and o:
-        text += "\n\nYubormaganlar:\n" + "\n".join(f"• {e(n)}" for n in miss[:50])
+        text += "\n\nYubormaganlar:\n" + "\n".join(f"• {e(n)}" for n in miss[:40])
     p = f"{tid}:{gid}"
     live = o and not o["closed_at"]
     return text, ikb(
@@ -199,8 +232,8 @@ def open_view(app, tid, gid):
         [("Bugun 23:59", f"d:{p}:0"), ("Ertaga 23:59", f"d:{p}:1"), ("Indinga 23:59", f"d:{p}:2")],
         [("📅 Boshqa sana", f"dd:{p}")],
         [("🔒 Hozir yakunlash", f"end:{p}")] if live else [],
-        [("📊 Hisobot", f"r:{p}")] if o else [],
-        [("⚙️ Test tafsiloti", f"t:{tid}"), ("⬅️ Darslar", "tl")])
+        [("📊 Hisobot", f"r:{p}"), ("↩️ Ochishni bekor qilish", f"un:{p}")] if o else [],
+        [("⚙️ Test tafsiloti", f"t:{tid}"), ("⬅️ Darslar", f"tg:{gid}")])
 
 
 @r.message(F.text.in_({B_TESTS, "📝 Testlar"}))
@@ -217,6 +250,49 @@ async def c_tests(c: CallbackQuery, app: App):
     await show(c, *tests_view(app))
 
 
+@r.callback_query(F.data.startswith("tg:"))
+async def c_group_tests(c: CallbackQuery, app: App):
+    app.picked.pop((c.from_user.id, ints(c)[0]), None)
+    await show(c, *group_tests(app, *ints(c)))
+
+
+@r.callback_query(F.data.startswith(("ms:", "x:", "xa:")))
+async def c_pick(c: CallbackQuery, app: App):
+    gid, *tid = ints(c)
+    sel = app.picked.setdefault((c.from_user.id, gid), set())
+    if tid:
+        sel ^= {tid[0]}
+    elif c.data.startswith("xa:"):
+        ids = {x[0]["id"] for x in app.lessons()[:80]}
+        app.picked[c.from_user.id, gid] = set() if sel >= ids else ids
+    await show(c, *pick_view(app, c.from_user.id, gid))
+
+
+@r.callback_query(F.data.startswith("xd:"))
+async def c_pick_due(c: CallbackQuery, app: App):
+    gid, days = ints(c)
+    tids = app.picked.pop((c.from_user.id, gid), None)
+    if not tids:
+        return await show(c, *pick_view(app, c.from_user.id, gid), toast="Avval darslarni belgilang")
+    apply_due(app, tids, gid, None if days < 0 else app.day_end(days))
+    await show(c, *group_tests(app, gid), toast=f"✅ {len(tids)} ta test ochildi")
+
+
+@r.callback_query(F.data.startswith("un:"))
+async def c_cancel(c: CallbackQuery, app: App):
+    tid, gid = ints(c)
+    app.db.cancel(tid, gid)
+    await show(c, *open_view(app, tid, gid), toast="Test bu guruhdan qaytarib olindi")
+
+
+@r.callback_query(F.data.startswith("pv:"))
+async def c_preview(c: CallbackQuery, app: App):
+    await c.answer()
+    if app.db.test(ints(c)[0]):
+        await c.message.answer("Titulni pastdagi ✍️ tugmadan oching. Sinov javobi saqlanmaydi.",
+                               reply_markup=app.menu(c.from_user.id, ints(c)[0]))
+
+
 @r.callback_query(F.data.startswith("t:"))
 async def c_test(c: CallbackQuery, app: App):
     await show(c, *test_view(app, *ints(c)))
@@ -231,20 +307,37 @@ async def c_open(c: CallbackQuery, app: App):
 async def c_due(c: CallbackQuery, app: App):
     tid, gid, days = ints(c)
     if app.db.test(tid):
-        apply_due(app, tid, gid, None if days < 0 else app.day_end(days))
+        apply_due(app, [tid], gid, None if days < 0 else app.day_end(days))
     await show(c, *open_view(app, tid, gid), toast="✅ Muddat qo‘yildi" if days >= 0 else "✅ Muddatsiz ochildi")
 
 
-def apply_due(app, tid, gid, due):
-    app.db.set_open(tid, gid, due)
-    app.spawn(app.announce(tid, gid))
+def apply_due(app, tids, gid, due):
+    tids = sorted((t for t in tids if app.db.test(t)), key=lambda t: g.order(app.db.test(t)["title"]))
+    for tid in tids:
+        app.db.set_open(tid, gid, due)
+    app.spawn(app.announce(tids, gid))
 
 
 @r.callback_query(F.data.startswith("dd:"))
 async def c_due_custom(c: CallbackQuery, state: FSMContext):
     tid, gid = ints(c)
     await state.set_state(S.due)
-    await state.update_data(tid=tid, gid=gid)
+    await state.update_data(tids=[tid], gid=gid)
+    await ask_due(c)
+
+
+@r.callback_query(F.data.startswith("xc:"))
+async def c_pick_custom(c: CallbackQuery, state: FSMContext, app: App):
+    gid = ints(c)[0]
+    tids = app.picked.get((c.from_user.id, gid))
+    if not tids:
+        return await show(c, *pick_view(app, c.from_user.id, gid), toast="Avval darslarni belgilang")
+    await state.set_state(S.due)
+    await state.update_data(tids=sorted(tids), gid=gid)
+    await ask_due(c)
+
+
+async def ask_due(c):
     await c.message.answer("Muddatni yozing, masalan: <code>31.12 23:59</code> yoki <code>31.12</code>")
     await c.answer()
 
@@ -342,7 +435,6 @@ async def t_group(m: Message, state: FSMContext, app: App):
     name = " ".join(m.text.split())[:40]
     await state.clear()
     gid = app.db.add_group(name)
-    seed.open_for(app, gid)
     t, kb = group_view(app, gid)
     await m.answer("✅ Guruh ochildi.\n\n" + t, reply_markup=kb)
 
@@ -373,10 +465,10 @@ async def t_due(m: Message, state: FSMContext, app: App):
         return await m.answer("Sana tushunarsiz yoki o‘tib ketgan. Masalan: <code>31.12 23:59</code>")
     d = await state.get_data()
     await state.clear()
-    if app.db.test(d["tid"]):
-        apply_due(app, d["tid"], d["gid"], due)
-    t, kb = open_view(app, d["tid"], d["gid"])
-    await m.answer(t, reply_markup=kb)
+    app.picked.pop((m.from_user.id, d["gid"]), None)
+    apply_due(app, d["tids"], d["gid"], due)
+    t, kb = open_view(app, d["tids"][0], d["gid"]) if len(d["tids"]) == 1 else group_tests(app, d["gid"])
+    await m.answer(f"✅ Muddat qo‘yildi: {app.fmt(due)}\n\n{t}", reply_markup=kb)
 
 
 @r.message(S.key, F.text)

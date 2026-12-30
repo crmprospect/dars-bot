@@ -5,8 +5,9 @@ Savol turlari: "4" = A–D, "6" = A–F, "w" = yozma javob, "p" = a va b qismli 
 import re
 
 LETTERS = {"4": "ABCD", "6": "ABCDEF"}
+PASS = 90          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
-MAX_Q = 200
+MAX_Q = 400
 _APOS = re.compile("[\u02bb\u02bc\u2018\u2019\u201b`\u00b4\u2032]")
 _NEW = str.maketrans({"ö": "o'", "õ": "o'", "ğ": "g'", "ş": "sh", "ç": "ch"})
 
@@ -69,7 +70,7 @@ def marks(test, answers) -> list[bool]:
 
 
 def pct(a, b) -> int:
-    return round(100 * a / b) if b else 0
+    return int(100 * a // b) if b else 0       # pastga yaxlitlanadi: 89,9% hali 90% emas
 
 
 def by_topic(test, m) -> list[tuple[str, int]]:
@@ -85,6 +86,16 @@ def by_topic(test, m) -> list[tuple[str, int]]:
 
 def weak(topics) -> list[tuple[str, int]]:
     return sorted([t for t in topics if t[1] < WEAK], key=lambda t: t[1])
+
+
+def result(test, answers) -> int:
+    return pct(score(test["types"], marks(test, answers)), total(test["types"]))
+
+
+def order(title) -> tuple:
+    """«2-dars» «10-dars»dan oldin turadi."""
+    m = re.match(r"\s*(\d+)", title)
+    return (int(m[1]) if m else 10**6, title)
 
 
 def pack_types(types) -> str:
@@ -120,8 +131,9 @@ def name(t) -> str:
     return t["title"] + (f", {t['level']}-daraja" if t["level"] else "")
 
 
-def button(t) -> str:
-    return f"✍️ {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"✍️ {t['title']}"
+def button(t, retry=False) -> str:
+    mark = "🔁 Qayta:" if retry else "✍️"
+    return f"{mark} {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"{mark} {t['title']}"
 
 
 def parse_test(d) -> tuple[str, list, list, list, int]:
