@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardM
 
 from . import grading as g
 from . import health, seed
-from .app import B_GROUPS, B_PHONE, B_REFRESH, B_TESTS, App, e, ikb
+from .app import B_GROUPS, B_PHONE, B_REFRESH, B_STATS, B_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -70,7 +70,7 @@ def admin_help(app):
     grps = app.db.groups()
     if len(grps) == 1:
         out.append(f"O‘quvchilarga shu havolani yuboring:\n{app.link(grps[0])}")
-    out.append("Test ochish: <b>⏰ Muddat va natijalar</b> → guruh → dars → «Ertaga 23:59». "
+    out.append("Test ochish: <b>⏰ Muddat va natijalar</b> → dars → daraja → «Ertaga 23:59». "
                "Bir nechtasini birdan ochish uchun «☑️ Bir nechtasini tanlash»ni bosing.")
     return "\n\n".join(out)
 
@@ -171,6 +171,15 @@ async def refresh(m: Message, app: App):
         await m.answer(app.pending_text(st), reply_markup=app.menu(m.from_user.id))
 
 
+@r.message(F.text == B_STATS)
+async def stats(m: Message, app: App):
+    st = app.db.by_tg(m.from_user.id)
+    if st:
+        for text in app.stats(st) or ["Hali test topshirmagansiz."]:
+            for part in split(text):
+                await m.answer(part, reply_markup=app.menu(m.from_user.id))
+
+
 @r.message(Command("myid"))
 async def myid(m: Message):
     await m.answer(f"Telegram ID: <code>{m.from_user.id}</code>")
@@ -240,13 +249,12 @@ async def submit(m: Message, d, app: App):
         await m.answer(text, reply_markup=app.menu(uid))
 
     if not item:
-        tests = app.db.levels(test["id"]) if test else []
-        if tests and app.db.passed(tests, st["id"]):
+        if test and app.db.passed(test, st["id"]):
             return await refuse(f"Siz bu testdan {g.PASS}% dan yuqori olgansiz, qayta topshirish shart emas.")
         if test and not app.db.open_(test["id"], st["group_id"]):
             return await refuse("Bu test sizning guruhingiz uchun ochiq emas.")
-        if debt and debt["title"] != test["title"]:
-            return await refuse(f"🔒 Avval «{e(debt['title'])}»dan kamida {g.PASS}% oling, keyin bu test ochiladi.")
+        if test and debt and debt["test_id"] != test["id"]:
+            return await refuse(f"🔒 Avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling, keyin bu test ochiladi.")
         return await refuse("Bu titul sizga mos emas. Pastdagi tugmani bosing.")
     try:
         answers = g.clean_answers(test, d.get("a"))
@@ -256,10 +264,12 @@ async def submit(m: Message, d, app: App):
     app.db.add_sub(test, st["id"], answers, at)
     ball, n, p = g.score(test["types"], g.marks(test, answers)), g.total(test["types"]), g.result(test, answers)
     empty = sum(not a for a in answers)
-    tests, tries = app.db.levels(test["id"]), app.db.sub(test["id"], st["id"])["tries"]
+    at_ = app.db.attempts(test["id"], st["id"])
+    tries = len(at_)
     out = (f"<b>{e(g.name(test))}</b> tekshirildi" + (f" ({tries}-urinish)" if tries > 1 else "")
-           + f".\nNatija: <b>{g.num(ball)}/{n}</b> ({p}%)" + (f"\nBelgilanmagan javoblar: {empty}" if empty else ""))
-    diag = app.diagnosis(test, answers)
+           + f".\nNatija: <b>{g.num(ball)}/{n}</b> ({p}%)" + (f"\n{g.path([a['pct'] for a in at_])}" if tries > 1 else "")
+           + (f"\nBelgilanmagan javoblar: {empty}" if empty else ""))
+    diag = app.diagnosis(test, at_[-1]["topics"], at_[-2]["topics"] if tries > 1 else ())
     if p >= g.PASS:
         out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎉 Test siz uchun tugadi."
         items, _ = app.db.agenda(app.db.student(st["id"]), time.time())
@@ -273,10 +283,10 @@ async def submit(m: Message, d, app: App):
     for part in split(out):
         await m.answer(part, reply_markup=app.menu(uid))
     o = app.db.open_(test["id"], st["group_id"])
-    group = [s for s in app.db.students(st["group_id"]) if app.db.mine(tests, s)]
-    if p >= g.PASS and not o["closed_at"] and all(app.db.passed(tests, s["id"]) for s in group):
+    group = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)]
+    if p >= g.PASS and not o["closed_at"] and all(app.db.passed(test, s["id"]) for s in group):
         for a in app.cfg.admins:
-            await app.send(a, f"🎉 <b>{e(test['title'])}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
+            await app.send(a, f"🎉 <b>{e(g.name(test))}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
                               f"hamma {g.PASS}% dan o‘tdi ({len(group)} kishi).",
                            reply_markup=ikb([("Yakunlash va hisobot", f"end:{test['id']}:{st['group_id']}")]))
 
@@ -292,7 +302,7 @@ async def join_name(m: Message, app: App):
     if not j["phone"]:
         return await ask_phone(m)
     name = " ".join(m.text.split())
-    if name in (B_TESTS, B_GROUPS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
+    if name in (B_TESTS, B_GROUPS, B_STATS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
         return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
     grp = app.db.one("SELECT * FROM groups WHERE code=?", j["code"])
     if not grp:

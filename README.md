@@ -11,7 +11,7 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 ## Ustoz uchun
 1. Bir marta `/kalit ...` xabarini botga yuborasiz: `testlar/` dagi tayyor testlar yuklanadi, guruh bo‘lmasa bittasi o‘zi yaratiladi. Testlar hali hech kimga ko‘rinmaydi.
 2. Guruh havolasini o‘quvchilarga yuborasiz. O‘quvchi bir marta telefon raqamini yuboradi va ism-familiyasini yozadi.
-3. **⏰ Muddat va natijalar** → guruh → dars → «Ertaga 23:59». Bir nechtasini birdan ochish: «☑️ Bir nechtasini tanlash». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
+3. **⏰ Muddat va natijalar** → guruh → dars → daraja → «Ertaga 23:59». Bir nechtasini birdan ochish: «☑️ Bir nechtasini tanlash». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
@@ -23,7 +23,8 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Natija 90% dan past bo‘lsa (`PASS`, `bot/grading.py`), test qayta ishlanadi, muddat tugagan bo‘lsa ham titul ochiq turadi. Eng yaxshi natija hisobga olinadi.
 - 90% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
 - To‘g‘ri javoblar test hamma guruhda yakunlangan va hech kimda qayta ishlash qolmagandagina ko‘rsatiladi.
-- Bir darsning 1- va 2-darajasi bir xil nom bilan kiritiladi, har birining tituli alohida. Muddat ikkalasiga umumiy. O‘quvchi darajani o‘zi tanlaydi va har darsda bittasini topshiradi, qayta ishlash ham o‘sha darajada. Ustoz «Guruhlar → 🎚 Darajalar»da darajani belgilab qo‘ysa, faqat o‘sha titul ochiladi. Hisobot har daraja uchun alohida.
+- Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. Ustoz ochayotganda darajani tanlaydi, o‘quvchi faqat ochilganini ko‘radi. Ikkalasi ochilsa, avval 1-daraja, keyin 2-daraja ishlanadi; «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘shasi chiqadi.
+- Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).

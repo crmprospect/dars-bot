@@ -18,8 +18,7 @@ class Row:
     pct: int
     weak: list
     wrong: list
-    tries: int = 1
-    first: int = 0
+    history: list = field(default_factory=list)
     late: bool = False
 
 
@@ -28,8 +27,6 @@ class Report:
     title: str
     group: str
     total: int
-    free: bool = False       # darajani o‘quvchilar o‘zi tanlaydi: «5/12» o‘rniga «5 kishi»
-    show_missing: bool = True
     rows: list = field(default_factory=list)      # topshirganlar, yuqoridan pastga
     missing: list = field(default_factory=list)
     topics: list = field(default_factory=list)    # guruh bo‘yicha (mavzu, foiz)
@@ -45,24 +42,8 @@ class Report:
         return round(sum(r.pct for r in self.rows) / len(self.rows)) if self.rows else 0
 
 
-def build(db, tests, gid) -> list[Report]:
-    """Darsning har darajasi uchun alohida hisobot, o‘quvchi o‘z darajasida ko‘rinadi."""
-    st = db.students(gid)
-    out = [_build(db, t, gid, st) for t in tests]
-    for t, r in zip(tests, out):
-        r.missing = [s["name"] for s in st if s["level"] and db.missing(tests, s) and t in db.mine(tests, s)]
-    free = [s["name"] for s in st if not s["level"]]
-    if len(tests) == 1:
-        out[0].missing = [s["name"] for s in st if db.missing(tests, s)]
-    elif free:      # tanlab topshirmaganlar bitta joyda: natijasi bor oxirgi bo‘limda
-        last = next((r for r in reversed(out) if r.rows), out[0])
-        last.missing = sorted(last.missing + [s["name"] for s in st if not s["level"] and db.missing(tests, s)], key=str.lower)
-        for r in out:
-            r.free, r.show_missing = True, bool(r.missing)
-    return [r for r in out if r.rows or r.missing] or out[:1]
-
-
-def _build(db, test, gid, students) -> Report:
+def build(db, test, gid) -> Report:
+    students = [s for s in db.students(gid) if db.applies(test, s)]
     types = test["types"]
     n, lab = g.total(types), g.labels(types)
     r = Report(g.name(test), db.group(gid)["name"], n, has_topics=bool(test["topics"]))
@@ -72,12 +53,13 @@ def _build(db, test, gid, students) -> Report:
     for s in students:
         sub = db.sub(test["id"], s["id"])
         if not sub:
+            r.missing.append(s["name"])
             continue
         m = g.marks(test, sub["answers"])
         all_marks.append(m)
         r.rows.append(Row(s["name"], g.score(types, m), g.pct(g.score(types, m), n), g.weak(g.by_topic(test, m)),
-                          [i for i, ok in zip(lab, m) if not ok], sub["tries"],
-                          sub["first_pct"] or 0, bool(due and (sub["first_at"] or 0) > due)))
+                          [i for i, ok in zip(lab, m) if not ok], 
+                          db.history(test["id"], s["id"]), bool(due and (sub["first_at"] or 0) > due)))
     r.rows.sort(key=lambda x: (-x.score, x.name.lower()))
     if all_marks:
         cnt = [sum(c) for c in zip(*all_marks)]
@@ -102,14 +84,14 @@ def flaw(row: Row, r: Report) -> str:
 
 
 def note(row: Row) -> str:
-    out = [f"{row.tries}-urinish, birinchisi {row.first}%"] if row.tries > 1 else []
+    out = ["u" + g.path(row.history)[1:]] if len(row.history) > 1 else []
     return "".join(f", {x}" for x in out + ["muddatdan keyin"] * row.late)
 
 
 def text(r: Report) -> str:
     e = html.escape
     out = [f"📊 <b>{e(r.title)}</b>, {e(r.group)}",
-           f"Topshirdi: <b>{len(r.rows)}{' kishi' if r.free else f'/{len(r.rows) + len(r.missing)}'}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>",
+           f"Topshirdi: <b>{len(r.rows)}/{len(r.rows) + len(r.missing)}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>",
            f"{g.PASS}% va undan yuqori: <b>{r.ok}</b>. Qayta ishlashi kerak: <b>{len(r.rows) - r.ok}</b>", ""]
     for i, row in enumerate(r.rows, 1):
         out.append(f"{i}. {'✅' if row.pct >= g.PASS else '🔁'} <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%){note(row)}\n    {e(flaw(row, r))}")
@@ -185,7 +167,7 @@ def _page(r, rows, idx, count) -> bytes:
     y += 60
     if idx == 0:
         cells = [("O‘rtacha", f"{r.avg}%", _color(r.avg)), ("Topshirdi", str(len(r.rows)), INK), (f"{g.PASS}% dan o‘tdi", str(r.ok), GREEN),
-                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)][:4 if r.show_missing else 3]
+                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)]
         for i, (lab, val, col) in enumerate(cells):
             x = PAD + i * (W - 2 * PAD) // 4
             d.text((x, y), val, font=_f(56, True), fill=col)

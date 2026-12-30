@@ -145,7 +145,7 @@ def test_full_flow(tmp_path):
         assert "23:59" in text(out, 11) and not text(out, 10)
         out = await env.say(11, data=ans("A", "", "C", "boshqa"))
         assert "1/4" in text(out) and "Belgilanmagan javoblar: 1" in text(out)
-        assert "Diqqat" in text(out) and "🟡" not in text(out) and "Fonetika (1–2-savollar): 50%" in text(out)
+        assert "Diqqat" in text(out) and "🟡" not in text(out) and "Fonetika (1–2-savollar): <b>50%</b>" in text(out)
         assert buttons(out, 11) == ["🔁 Qayta: 1-dars <testi>"]
         # muddat tugadi
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
@@ -160,10 +160,13 @@ def test_full_flow(tmp_path):
         assert "Adabiyot &amp; nazariya 0%" in rep
         assert "Qayta ishlashingiz shart" in text(out, 11) and "to‘g‘ri:" not in text(out)
         # muddat tugagan bo‘lsa ham qayta ishlaydi; yomonroq urinish natijani tushirmaydi
-        assert "2-urinish" in text(await env.say(11, data=ans("", "", "", "")))
-        assert env.db.best([env.db.test(1)], 2)[2] == 25
+        out = await env.say(11, data=ans("", "", "", ""))
+        assert "Urinishlar: 25% → 0%" in text(out) and "Fonetika (1–2-savollar): <b>0%</b> (oldin 50%)" in text(out)
+        assert env.db.best(env.db.test(1), 2)[1] == 25
         assert "tugadi" in text(await env.say(11, data=ans("A", "B", "F", "Mehrob")))
-        assert "3-urinish, birinchisi 25%" in text(await env.tap(ADMIN, "r:1:1"))
+        assert "urinishlar: 25% → 0% → 100%" in text(await env.tap(ADMIN, "r:1:1"))
+        assert "Urinishlar: 25% → 0% → 100%" in text(await env.say(11, "📊 Bilim tahlilim"))
+        assert "25% → 0% → 100%" in text(await env.tap(ADMIN, "s:2"))
         # kech qolgan o‘quvchi
         await env.say(13, f"/start {code}")
         await env.phone(13)
@@ -229,39 +232,33 @@ def test_levels_from_file(tmp_path):
         assert text(out).count("✅ Test saqlandi") == 2
         out = await env.feed(Update(update_id=env.n, message=m))
         assert text(out).count("allaqachon bor") == 2 and len(env.db.tests()) == 2
-        for sid in (1, 2, 3):       # hammaga 1-daraja
-            await env.tap(ADMIN, f"lvs:{sid}")
-        env.app.relevel.clear()
+        # faqat 2-daraja ochildi: hamma faqat 2-darajani ko‘radi, 1-darajaniki o‘tmaydi
+        assert "Qaysi darajani" in text(await env.tap(ADMIN, "l:1:1"))
+        out = await env.tap(ADMIN, "d:2:1:0")
+        assert buttons(out, 10) == buttons(out, 11) == ["✍️ 1-dars <testi>, 2-daraja"] and not env.db.open_(1, 1)
+        assert "ochiq emas" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob")))
+        assert "2/2" in text(await env.say(10, data=ans("bir", "ikki", t=2)))
+        # keyin 1-daraja ham ochildi: u alohida test, 10 ga ham chiqadi; 11 ga daraja belgilansa, faqat o‘shasi
         out = await env.tap(ADMIN, "d:1:1:0")
         assert buttons(out, 10) == ["✍️ 1-dars <testi>, 1-daraja"]
-        # Malika 2-darajaga o‘tkazildi: tugmasi yangilanadi, eski titul qabul qilinmaydi
-        await env.tap(ADMIN, "lv:1")
+        assert buttons(out, 11) == ["✍️ 1-dars <testi>, 1-daraja", "✍️ 1-dars <testi>, 2-daraja"]
+        await env.tap(ADMIN, "lvs:2")
         await env.tap(ADMIN, "lvs:2")
         k = len(env.s.sent)
         await env.app.flush_levels()
         assert len(env.s.sent) == k
         await env.app.flush_levels(0)
-        await env.app.flush_levels(0)
-        assert len(env.s.sent) == k + 1 and buttons(env.s.sent[k:], 11) == ["✍️ 1-dars <testi>, 2-daraja"]
-        assert "mos emas" in text(await env.say(11, data=ans("A", "B", "F", "x")))
-        assert "2/2" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
-        assert "shart emas" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
-        out = await env.say(10, data=ans("A", "B", "F", "x"))
-        assert "hamma topshirdi" not in text(out)          # Sobirov hali topshirmagan
+        assert buttons(env.s.sent[k:], 11) == ["✍️ 1-dars <testi>, 2-daraja"]
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
         k = len(env.s.sent)
         await env.app.tick()
-        out = env.s.sent[k:]
-        rep = text(out, ADMIN)
-        assert rep.count("muddat tugadi") == 1 and rep.count("Yubormaganlar (1)") == 1
-        assert "Topshirdi: <b>1/2</b>" in rep and "Topshirdi: <b>1/1</b>" in rep
-        assert sum(type(x).__name__ == "SendPhoto" for x in out) == 2
-        assert "2-daraja</b> yakunlandi" in text(out, 11) and "1-daraja" not in text(out, 11)
+        rep = text(env.s.sent[k:], ADMIN)
+        assert rep.count("muddat tugadi") == 2 and "Topshirdi: <b>0/2</b>" in rep and "Topshirdi: <b>1/3</b>" in rep
         # ro‘yxat orqali daraja
         await env.tap(ADMIN, "ga:1")
         await env.say(ADMIN, "Yangi Bola 2\nAliyev Vali 2")
-        assert [x["level"] for x in env.db.students(1)] == [2, 2, 1, 2]
-        for d in ("tl", "t:1", "t:2", "o:1:1", "k:2", "r:2:1", "tdd:1", "t:1", "t:2", "tl"):
+        assert [x["level"] for x in env.db.students(1)] == [2, 2, 0, 2]
+        for d in ("tl", "t:1", "t:2", "l:1:1", "o:1:1", "o:2:1", "k:2", "r:2:1", "tdd:1", "t:1", "t:2", "tl"):
             assert await env.tap(ADMIN, d), d
     run(go())
 
@@ -295,7 +292,7 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         code = env.db.groups()[0]["code"]
         # ustoz o‘z havolasini bosib, keyin menyuni bossa, menyu ism deb olinmaydi
         await env.say(ADMIN, f"/start {code}")
-        assert "Holat:" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
+        assert "Qaysi darajani" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
         assert "Mening guruhim" in text(await env.say(ADMIN, B_GROUPS)) and not env.db.by_tg(ADMIN)
         assert "Server yuklamasi" in text(await env.say(ADMIN, "/holat"))
         await env.tap(ADMIN, "d:1:1:-1")
@@ -304,18 +301,12 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
             await env.phone(uid)
             if uid > 10:
                 await env.tap(uid, f"new:{code}")
-            out = await env.say(uid, f"Familiya Ism{uid}")
-            assert buttons(out, uid) == both and "Darajangizni tanlang" in text(out)
-        out = await env.say(10, data=ans("bir", "ikki", "uch", t=2))
-        assert "2/2" in text(out) and not buttons(out, 10)
+            assert buttons(await env.say(uid, f"Familiya Ism{uid}"), uid) == both[:1]
         await env.say(11, data=ans("A", "B", "F", "x", t=1))
         out = await env.tap(ADMIN, "tl")
-        assert out[-1].reply_markup.inline_keyboard[0][0].callback_data == "o:1:1"
-        await env.tap(ADMIN, "d:1:1:1")
-        out = await env.tap(ADMIN, "end:1:1")
-        rep = text(out, ADMIN)
-        assert rep.count("Topshirdi: <b>1 kishi</b>") == 2 and rep.count("Yubormaganlar (1)") == 1 and "Ism12" in rep
-        assert sum(type(m).__name__ == "SendPhoto" for m in out) == 2
+        assert out[-1].reply_markup.inline_keyboard[0][0].callback_data == "l:1:1" and "1-daraja, ochiq" in str(out[-1].reply_markup)
+        rep = text(await env.tap(ADMIN, "end:1:1"), ADMIN)
+        assert "Topshirdi: <b>1/3</b>" in rep and "Yubormaganlar (2)" in rep and "Ism12" in rep
         # qayta ishga tushish: takror qo‘shilmaydi; kalit tuzatilsa yangilanadi; o‘chirilgan test qaytmaydi
         assert seed.load(env.app) == [] and len(env.db.tests()) == 2
         lesson[0]["keys"] = ["C", *TEST["keys"][1:]]
@@ -342,6 +333,7 @@ def test_many_lessons_and_debt(tmp_path):
         assert [r[0].text.split(":")[0] for r in out[-1].reply_markup.inline_keyboard[1:4]] == ["▫️ 1-dars", "▫️ 2-dars", "▫️ 10-dars"]
         # uchtasi birdan, faqat 1-guruhga ochiladi; har o‘quvchiga bitta xabar
         await env.tap(ADMIN, "ms:1")
+        await env.tap(ADMIN, "xl:1:2")
         assert "avval" in str(await env.tap(ADMIN, "xd:1:1")).lower()
         for d in (d1, d2):
             await env.tap(ADMIN, f"x:1:{d}")

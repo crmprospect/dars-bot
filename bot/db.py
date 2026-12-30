@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS subs(
   student_id INTEGER NOT NULL REFERENCES students(id),
   answers TEXT NOT NULL, at REAL NOT NULL,      -- eng yaxshi urinish javoblari; oxirgi urinish vaqti
   tries INTEGER NOT NULL DEFAULT 1, first_pct INTEGER, first_at REAL, PRIMARY KEY(test_id, student_id));
+-- har bir urinish: umumiy foiz va mavzular foizi [[mavzu, foiz], ...]
+CREATE TABLE IF NOT EXISTS attempts(
+  id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id), at REAL NOT NULL, pct INTEGER NOT NULL, topics TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS attempts_i ON attempts(test_id, student_id);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
@@ -46,6 +51,10 @@ class DB:
                                  ("subs", "first_at", "REAL")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
+                          "(SELECT 1 FROM attempts a WHERE a.test_id=s.test_id AND a.student_id=s.student_id)"):
+            t, s = self.test(r["test_id"]), self.sub(r["test_id"], r["student_id"])     # eski javoblar birinchi urinish bo‘ladi
+            self._attempt(t, r["student_id"], s["answers"], r["at"])
         if self.one("PRAGMA user_version")[0] < 1:      # avval standart daraja 1 edi, endi «o‘zi tanlaydi»
             self.x("UPDATE students SET level=0 WHERE level=1")
             self.x("PRAGMA user_version=1")
@@ -116,17 +125,15 @@ class DB:
             return [t] if t else []
         return [self._test(r) for r in self.all("SELECT * FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
 
-    def done(self, tests, sid):
-        """O‘quvchi shu darsni topshirganmi? (darajasi keyin o‘zgargan bo‘lsa ham)"""
-        return any(self.sub(t["id"], sid) for t in tests)
+    def applies(self, t, st):
+        """Test shu o‘quvchigami? Odatda guruhga ochilgan daraja hammaga. Ikkala daraja ham ochilgan bo‘lsa,
+        ustoz daraja belgilab qo‘ygan o‘quvchiga faqat o‘shasi."""
+        if not t["level"] or st["level"] in (0, t["level"]):
+            return True
+        return not any(x["level"] == st["level"] and self.open_(x["id"], st["group_id"]) for x in self.levels(t["id"]))
 
-    @staticmethod
-    def mine(tests, student):
-        """Darsning shu o‘quvchiga ochiladigan testlari: darajasi belgilanmagan bo‘lsa, hammasi."""
-        return [t for t in tests if not t["level"] or student["level"] in (0, t["level"])]
-
-    def missing(self, tests, student):
-        return bool(self.mine(tests, student)) and not self.done(tests, student["id"])
+    def missing(self, t, st):
+        return self.applies(t, st) and not self.sub(t["id"], st["id"])
 
     @staticmethod
     def _test(r):
@@ -139,9 +146,8 @@ class DB:
         return self.one("SELECT * FROM opens WHERE test_id=? AND group_id=?", tid, gid)
 
     def set_open(self, tid, gid, due):
-        for t in self.levels(tid):
-            self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
-                   "DO UPDATE SET due=excluded.due, closed_at=NULL", t["id"], gid, due)
+        self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
+               "DO UPDATE SET due=excluded.due, closed_at=NULL", tid, gid, due)
 
     def due_now(self, now):
         return self.all("SELECT * FROM opens WHERE closed_at IS NULL AND due IS NOT NULL AND due<=?", now)
@@ -151,45 +157,46 @@ class DB:
         return not self.one("SELECT 1 FROM opens WHERE test_id=? AND closed_at IS NULL", tid)
 
     def cancel(self, tid, gid):
-        """Darsni guruhdan qaytarib oladi (javoblar saqlanadi)."""
-        for t in self.levels(tid):
-            self.x("DELETE FROM opens WHERE test_id=? AND group_id=?", t["id"], gid)
+        """Testni guruhdan qaytarib oladi (javoblar saqlanadi)."""
+        self.x("DELETE FROM opens WHERE test_id=? AND group_id=?", tid, gid)
 
-    def best(self, tests, sid):
-        """O‘quvchining shu darsdagi eng yaxshi natijasi: (test, javob, foiz) yoki None."""
-        found = [(t, s, g.result(t, s["answers"])) for t in tests if (s := self.sub(t["id"], sid))]
-        return max(found, key=lambda x: (x[2], x[1]["at"])) if found else None
+    def best(self, t, sid):
+        """O‘quvchining eng yaxshi natijasi: (javob, foiz) yoki None."""
+        s = self.sub(t["id"], sid)
+        return (s, g.result(t, s["answers"])) if s else None
 
-    def passed(self, tests, sid) -> bool:
-        b = self.best(tests, sid)
-        return bool(b) and b[2] >= g.PASS
+    def passed(self, t, sid) -> bool:
+        b = self.best(t, sid)
+        return bool(b) and b[1] >= g.PASS
+
+    def attempts(self, tid, sid):
+        return [{**dict(r), "topics": json.loads(r["topics"])}
+                for r in self.all("SELECT * FROM attempts WHERE test_id=? AND student_id=? ORDER BY id", tid, sid)]
+
+    def history(self, tid, sid) -> list[int]:
+        """Har urinish foizi, birinchisidan oxirgisigacha."""
+        return [a["pct"] for a in self.attempts(tid, sid)]
 
     def agenda(self, st, now):
-        """(o‘quvchi hozir ishlay oladigan testlar, qarz). Darslar tartib bilan ko‘riladi: 90% olinmagan yoki
-        muddatida topshirilmagan birinchi dars qarz bo‘ladi, undan keyingilari shu o‘quvchiga ochilmaydi."""
-        rows = self.all("SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id "
-                        "WHERE o.group_id=? ORDER BY t.level, t.id", st["group_id"])
-        lessons = {}
-        for o in rows:
-            lessons.setdefault((o["title"], 0 if o["level"] else o["test_id"]), []).append(o)
+        """(o‘quvchi hozir ishlay oladigan testlar, qarz). Testlar dars va daraja tartibida ko‘riladi: 90% olinmagan
+        yoki muddatida topshirilmagan birinchi test qarz bo‘ladi, undan keyingilari shu o‘quvchiga ochilmaydi."""
+        rows = self.all("SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id WHERE o.group_id=?",
+                        st["group_id"])
         out = []
-        for key in sorted(lessons, key=lambda k: (g.order(k[0]), k[1])):
-            opens = lessons[key]
-            tests = self.levels(opens[0]["test_id"])
-            best, mine = self.best(tests, st["id"]), self.mine(tests, st)
-            if best and best[2] >= g.PASS:
+        for o in sorted(rows, key=lambda o: (g.order(o["title"]), o["level"], o["test_id"])):
+            t = self.test(o["test_id"])
+            if not self.applies(t, st):
                 continue
-            end = opens[0]["closed_at"] or opens[0]["due"]
+            best = self.best(t, st["id"])
+            if best and best[1] >= g.PASS:
+                continue
+            end = o["closed_at"] or o["due"]
             over = bool(end and end <= now)
-            if best and best[0] in mine:
-                mine = [best[0]]        # qayta ishlash o‘sha darajada
-            elif not best and over and end < st["joined"]:
-                continue                # o‘quvchi qo‘shilishidan oldin tugagan dars
-            ids = {t["id"] for t in mine}
-            items = [{**dict(o), "over": over, "pct": best[2] if best else None} for o in opens if o["test_id"] in ids]
-            out += items
-            if items and (best or over):
-                return out, items[0]
+            if not best and over and end < st["joined"]:
+                continue                # o‘quvchi qo‘shilishidan oldin tugagan test
+            out.append({**dict(o), "over": over, "pct": best[1] if best else None})
+            if best or over:
+                return out, out[-1]
         return out, None
 
     # ---- javoblar
@@ -197,8 +204,13 @@ class DB:
         r = self.one("SELECT * FROM subs WHERE test_id=? AND student_id=?", tid, sid)
         return {**dict(r), "answers": json.loads(r["answers"])} if r else None
 
+    def _attempt(self, test, sid, answers, at):
+        self.x("INSERT INTO attempts(test_id,student_id,at,pct,topics) VALUES(?,?,?,?,?)", test["id"], sid, at,
+               g.result(test, answers), json.dumps(g.by_topic(test, g.marks(test, answers)), ensure_ascii=False))
+
     def add_sub(self, test, sid, answers, at):
         """Birinchi yoki qayta urinish. Eng yaxshi natija saqlanadi."""
+        self._attempt(test, sid, answers, at)
         js, p = json.dumps(answers, ensure_ascii=False), g.result(test, answers)
         old = self.sub(test["id"], sid)
         if not old:

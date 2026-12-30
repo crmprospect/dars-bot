@@ -92,6 +92,12 @@ def result(test, answers) -> int:
     return pct(score(test["types"], marks(test, answers)), total(test["types"]))
 
 
+def path(history) -> str:
+    """Urinishlar: 58% → 72% → 95%"""
+    h = history if len(history) < 9 else [history[0], None, *history[-7:]]
+    return "Urinishlar: " + " → ".join("…" if p is None else f"{p}%" for p in h)
+
+
 def order(title) -> tuple:
     """«2-dars» «10-dars»dan oldin turadi."""
     m = re.match(r"\s*(\d+)", title)
