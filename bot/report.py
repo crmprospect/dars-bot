@@ -36,14 +36,22 @@ class Report:
         return round(sum(r.pct for r in self.rows) / len(self.rows)) if self.rows else 0
 
 
-def build(db, test, gid) -> Report:
+def build(db, tests, gid) -> list[Report]:
+    """Darsning har darajasi uchun alohida hisobot, o‘quvchi o‘z darajasida ko‘rinadi."""
+    st = db.students(gid)
+    out = [_build(db, t, gid, st) for t in tests]
+    for t, r in zip(tests, out):
+        r.missing = [s["name"] for s in st if db.missing(tests, s) and db.mine(tests, s)["id"] == t["id"]]
+    return [r for r in out if r.rows or r.missing] or out[:1]
+
+
+def _build(db, test, gid, students) -> Report:
     n = len(test["types"])
-    r = Report(test["title"], db.group(gid)["name"], n, has_topics=bool(test["topics"]))
+    r = Report(g.name(test), db.group(gid)["name"], n, has_topics=bool(test["topics"]))
     all_marks = []
-    for s in db.students(gid):
+    for s in students:
         sub = db.sub(test["id"], s["id"])
         if not sub:
-            r.missing.append(s["name"])
             continue
         m = g.marks(test, sub["answers"])
         all_marks.append(m)

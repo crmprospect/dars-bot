@@ -9,7 +9,7 @@ import pytest
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
-from aiogram.types import CallbackQuery, Chat, Message, Update, User, WebAppData
+from aiogram.types import CallbackQuery, Chat, Document, File, Message, Update, User, WebAppData
 
 from bot import grading as g
 from bot import report
@@ -30,10 +30,14 @@ class Fake(BaseSession):
         self.sent.append(method)
         if type(method).__name__ in ("SendMessage", "SendPhoto", "EditMessageText"):
             return Message(message_id=1, date=dt.datetime.now(), chat=Chat(id=1, type="private"), text="x").as_(bot)
+        if type(method).__name__ == "GetFile":
+            return File(file_id="f", file_unique_id="f", file_path="x.json")
         return True
 
+    file = b""
+
     async def stream_content(self, *a, **k):
-        yield b""
+        yield self.file
 
     async def close(self):
         pass
@@ -79,6 +83,11 @@ def ENVDP(app):
 
 def text(ms, uid=None):
     return "\n".join(m.text for m in ms if getattr(m, "text", None) and (uid is None or getattr(m, "chat_id", uid) == uid))
+
+
+def buttons(ms, uid):
+    kb = [m for m in ms if getattr(m, "chat_id", 0) == uid][-1].reply_markup.keyboard
+    return [r[0].text for r in kb if r[0].web_app]
 
 
 TEST = {"k": "test", "title": "1-dars <testi>", "types": "4*2,6*1,w*1", "keys": ["A", "B", "F", "O‘tkan kunlar/Mehrob"],
@@ -190,6 +199,50 @@ def test_admin_guard_and_key_fix(tmp_path):
         for d in ("gl", "g:1", "gs:1", "s:1", "tl", "t:1", "o:1:1", "r:1:1", "end:1:1", "td:1", "tdd:1", "t:1", "o:1:1", "su:1", "sd:1"):
             assert await env.tap(ADMIN, d), d
         assert not env.db.tests()
+    run(go())
+
+
+def test_levels_from_file(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        env.s.file = json.dumps([{**TEST, "level": 1}, {**TEST, "level": 2, "types": "w*2", "keys": ["bir", "ikki"], "topics": []}]).encode()
+        m = env.msg(ADMIN).model_copy(update={"document": Document(file_id="f", file_unique_id="f", file_name="t.json")})
+        out = await env.feed(Update(update_id=env.n, message=m))
+        assert text(out).count("✅ Test saqlandi") == 2
+        out = await env.feed(Update(update_id=env.n, message=m))
+        assert text(out).count("allaqachon bor") == 2 and len(env.db.tests()) == 2
+        out = await env.tap(ADMIN, "d:1:1:0")
+        assert buttons(out, 10) == ["✍️ 1-dars <testi>, 1-daraja"]
+        # Malika 2-darajaga o‘tkazildi: tugmasi yangilanadi, eski titul qabul qilinmaydi
+        await env.tap(ADMIN, "lv:1")
+        await env.tap(ADMIN, "lvs:2")
+        k = len(env.s.sent)
+        await env.app.flush_levels()
+        assert len(env.s.sent) == k
+        await env.app.flush_levels(0)
+        await env.app.flush_levels(0)
+        assert len(env.s.sent) == k + 1 and buttons(env.s.sent[k:], 11) == ["✍️ 1-dars <testi>, 2-daraja"]
+        assert "mos emas" in text(await env.say(11, data=ans("A", "B", "F", "x")))
+        assert "2/2" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
+        assert "allaqachon" in text(await env.say(11, data=ans("bir", "ikki", t=2)))
+        out = await env.say(10, data=ans("A", "B", "F", "x"))
+        assert "hamma topshirdi" not in text(out)          # Sobirov hali topshirmagan
+        env.db.x("UPDATE opens SET due=?", time.time() - 5)
+        k = len(env.s.sent)
+        await env.app.tick()
+        out = env.s.sent[k:]
+        rep = text(out, ADMIN)
+        assert rep.count("muddat tugadi") == 1 and rep.count("Yubormaganlar (1)") == 1
+        assert "Topshirdi: <b>1/2</b>" in rep and "Topshirdi: <b>1/1</b>" in rep
+        assert sum(type(x).__name__ == "SendPhoto" for x in out) == 2
+        assert "2-daraja</b> yakunlandi" in text(out, 11) and "1-daraja" not in text(out, 11)
+        # ro‘yxat orqali daraja
+        await env.tap(ADMIN, "ga:1")
+        await env.say(ADMIN, "Yangi Bola 2\nAliyev Vali 2")
+        assert [x["level"] for x in env.db.students(1)] == [2, 2, 1, 2]
+        for d in ("tl", "t:1", "t:2", "o:1:1", "k:2", "r:2:1", "tdd:1", "t:1", "t:2", "tl"):
+            assert await env.tap(ADMIN, d), d
     run(go())
 
 

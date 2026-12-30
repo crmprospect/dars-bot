@@ -1,4 +1,6 @@
 """Ustoz: guruhlar, testlar, muddat, hisobot."""
+import io
+import json
 import re
 import time
 
@@ -53,9 +55,11 @@ def groups_view(app):
 def group_view(app, gid):
     grp, st = app.db.group(gid), app.db.students(gid)
     on = sum(bool(s["tg_id"]) for s in st)
-    text = (f"👥 <b>{e(grp['name'])}</b>\nO‘quvchilar: {len(st)}, botga ulangan: {on}\n\n"
+    text = (f"👥 <b>{e(grp['name'])}</b>\nO‘quvchilar: {len(st)}, botga ulangan: {on}\n"
+            f"1-daraja: {sum(s['level'] == 1 for s in st)}, 2-daraja: {sum(s['level'] == 2 for s in st)}\n\n"
             f"O‘quvchilar uchun havola:\nhttps://t.me/{app.username}?start={grp['code']}")
-    return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")], [("⬅️ Guruhlar", "gl")])
+    return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")],
+                     [("🎚 Darajalar", f"lv:{gid}")], [("⬅️ Guruhlar", "gl")])
 
 
 @r.message(F.text == B_GROUPS)
@@ -87,6 +91,7 @@ async def c_roster(c: CallbackQuery, state: FSMContext):
     await state.set_state(S.roster)
     await state.update_data(gid=ints(c)[0])
     await c.message.answer("O‘quvchilar ro‘yxatini yuboring, har qatorda bitta familiya va ism. "
+                           "2-darajadagi o‘quvchi ismidan keyin 2 yozing (masalan: Karimova Malika 2), qolganlar 1-daraja bo‘ladi. "
                            "Shunda botga umuman kirmaganlar ham «yubormagan»lar ro‘yxatida ko‘rinadi.")
     await c.answer()
 
@@ -97,6 +102,24 @@ async def c_students(c: CallbackQuery, app: App):
     rows = [[(("✅ " if s["tg_id"] else "▫️ ") + s["name"], f"s:{s['id']}")] for s in app.db.students(gid)[:95]]
     await show(c, "✅ botga ulangan, ▫️ hali ulanmagan.\nO‘zgartirish uchun ismni bosing.",
                ikb(*rows, [("⬅️ Guruh", f"g:{gid}")]))
+
+
+def levels_view(app, gid):
+    rows = [[(f"{s['level']}-daraja: {s['name']}", f"lvs:{s['id']}")] for s in app.db.students(gid)[:95]]
+    return ("Ismni bossangiz, darajasi almashadi (1 yoki 2). O‘quvchiga faqat o‘z darajasidagi titul ochiladi.",
+            ikb(*rows, [("⬅️ Guruh", f"g:{gid}")]))
+
+
+@r.callback_query(F.data.startswith("lv:"))
+async def c_levels(c: CallbackQuery, app: App):
+    await show(c, *levels_view(app, *ints(c)))
+
+
+@r.callback_query(F.data.startswith("lvs:"))
+async def c_level(c: CallbackQuery, app: App):
+    s = app.db.student(ints(c)[0])
+    app.set_level(s, 3 - s["level"])
+    await show(c, *levels_view(app, s["group_id"]))
 
 
 @r.callback_query(F.data.startswith("s:"))
@@ -124,7 +147,8 @@ def status(app, o):
 
 
 def tests_view(app):
-    rows = [[(t["title"], f"t:{t['id']}")] for t in app.db.tests()[:60]]
+    rows = [[(t["title"] + (f" ({len(lv)} daraja)" if t["level"] else ""), f"t:{t['id']}")] for t in app.db.tests()
+            if (lv := app.db.levels(t["id"]))[0]["id"] == t["id"]][:60]
     return ("Testni tanlang:" if rows else "Hali test yo‘q. «➕ Yangi test» tugmasini bosing."), ikb(*rows)
 
 
@@ -132,28 +156,34 @@ def test_view(app, tid):
     t = app.db.test(tid)
     if not t:
         return "Bu test o‘chirilgan.", ikb([("⬅️ Testlar", "tl")])
-    n = {k: t["types"].count(k) for k in "46w"}
-    kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("w", "yozma")) if n[k]]
-    text = f"📝 <b>{e(t['title'])}</b>\nSavollar: {len(t['types'])} ({', '.join(kinds)})\n"
-    if t["topics"]:
-        text += "\n".join(f"• {a}–{b}: {e(nm)}" for a, b, nm in t["topics"]) + "\n"
-    else:
-        text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
+    tests = app.db.levels(tid)
+    text = f"📝 <b>{e(t['title'])}</b>\n"
+    for x in tests:
+        n = {k: x["types"].count(k) for k in "46w"}
+        kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("w", "yozma")) if n[k]]
+        text += (f"\n<b>{x['level']}-daraja</b>\n" if x["level"] else "") + f"Savollar: {len(x['types'])} ({', '.join(kinds)})\n"
+        if x["topics"]:
+            text += "\n".join(f"• {a}–{b}: {e(nm)}" for a, b, nm in x["topics"]) + "\n"
+        else:
+            text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
     rows = []
     for x in app.db.groups():
         st = app.db.students(x["id"])
-        done = sum(bool(app.db.sub(tid, s["id"])) for s in st)
-        rows.append([(f"{x['name']}: {status(app, app.db.open_(tid, x['id']))} ({done}/{len(st)})", f"o:{tid}:{x['id']}")])
+        need = sum(bool(app.db.mine(tests, s)) for s in st)
+        done = need - sum(app.db.missing(tests, s) for s in st)
+        rows.append([(f"{x['name']}: {status(app, app.db.open_(tid, x['id']))} ({done}/{need})", f"o:{tid}:{x['id']}")])
     text += "\nGuruhni tanlab, testni oching yoki muddat qo‘ying." if rows else "\nAvval «Guruhlar» bo‘limida guruh oching."
-    return text, ikb(*rows, [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("⬅️ Testlar", "tl")])
+    return text, ikb(*rows, *[[("🔑 Kalit" + lab, f"k:{x['id']}"), ("🗑 O‘chirish" + lab, f"td:{x['id']}")]
+                              for x in tests for lab in [f" ({x['level']}-daraja)" if x["level"] else ""]], [("⬅️ Testlar", "tl")])
 
 
 def open_view(app, tid, gid):
     t, grp, o = app.db.test(tid), app.db.group(gid), app.db.open_(tid, gid)
     if not t:
         return test_view(app, tid)
-    st = app.db.students(gid)
-    miss = [s["name"] for s in st if not app.db.sub(tid, s["id"])]
+    tests = app.db.levels(tid)
+    st = [s for s in app.db.students(gid) if app.db.mine(tests, s)]
+    miss = [s["name"] for s in st if app.db.missing(tests, s)]
     text = (f"📝 <b>{e(t['title'])}</b>, {e(grp['name'])}\nHolat: <b>{status(app, o)}</b>\n"
             f"Topshirdi: {len(st) - len(miss)}/{len(st)}")
     if miss and o:
@@ -221,7 +251,8 @@ async def c_end(c: CallbackQuery, app: App):
         return await c.answer("Test bu guruhda ochiq emas.", show_alert=True)
     now = time.time()
     if not o["due"] or o["due"] > now:
-        app.db.x("UPDATE opens SET due=? WHERE test_id=? AND group_id=?", now, tid, gid)
+        for t in app.db.levels(tid):
+            app.db.x("UPDATE opens SET due=? WHERE test_id=? AND group_id=?", now, t["id"], gid)
     await c.answer("Yakunlanmoqda…")
     await app.finish(tid, gid, "yakunlandi")
 
@@ -243,7 +274,7 @@ async def c_key(c: CallbackQuery, state: FSMContext, app: App):
         return await c.answer("Test o‘chirilgan.", show_alert=True)
     await state.set_state(S.key)
     await state.update_data(tid=t["id"])
-    for part in report.split(f"🔑 <b>{e(t['title'])}</b>\n" + "\n".join(
+    for part in report.split(f"🔑 <b>{e(g.name(t))}</b>\n" + "\n".join(
             f"{i}. {e(k)}" for i, k in enumerate(t["keys"], 1))):
         await c.message.answer(part)
     await c.message.answer("Kalitni tuzatish uchun savol raqami va to‘g‘ri javobni yozing, masalan: <code>12 B</code>. "
@@ -267,13 +298,34 @@ async def c_del_do(c: CallbackQuery, app: App):
 
 async def save_test(m: Message, d, app: App):
     try:
-        title, types, keys, topics = g.parse_test(d)
-    except (ValueError, TypeError) as ex:
-        return await m.answer(f"❌ Test saqlanmadi: {e(str(ex))}..")
-    tid = app.db.add_test(title, types, keys, topics)
+        title, types, keys, topics, level = g.parse_test(d)
+        if any(t["title"] == title and (t["level"] == level or not level or not t["level"]) for t in app.db.tests()):
+            raise ValueError(f"«{title}» shu daraja bilan allaqachon bor. Boshqa nom yoki daraja tanlang")
+    except (ValueError, TypeError, AttributeError) as ex:
+        return await m.answer(f"❌ Test saqlanmadi: {e(str(ex))}.")
+    tid = app.db.add_test(title, types, keys, topics, level)
+    # darsning boshqa darajasi ochiq bo‘lsa, yangisi ham o‘sha muddat bilan ochiladi
+    for t in app.db.levels(tid):
+        for o in app.db.all("SELECT * FROM opens WHERE test_id=? AND closed_at IS NULL", t["id"]):
+            app.db.x("INSERT OR IGNORE INTO opens(test_id,group_id,due) VALUES(?,?,?)", tid, o["group_id"], o["due"])
     await m.answer("✅ Test saqlandi.", reply_markup=app.menu(m.from_user.id))
     t, kb = test_view(app, tid)
     await m.answer(t, reply_markup=kb)
+
+
+@r.message(F.document)
+async def t_file(m: Message, app: App):
+    """Tayyor test fayli (.json): bitta test yoki testlar ro‘yxati."""
+    if not (m.document.file_name or "").lower().endswith(".json") or (m.document.file_size or 0) > 500_000:
+        return await m.answer("Test yaratish uchun tayyor .json faylni yuboring.")
+    buf = io.BytesIO()
+    await app.bot.download(m.document, buf)
+    try:
+        items = json.loads(buf.getvalue().decode("utf-8-sig"))
+    except ValueError:
+        return await m.answer("❌ Fayl o‘qilmadi.")
+    for d in items if isinstance(items, list) else [items]:
+        await save_test(m, d, app)
 
 
 # ---------------- matnli javoblar
@@ -292,10 +344,13 @@ async def t_roster(m: Message, state: FSMContext, app: App):
     n = 0
     for line in m.text.splitlines():
         name = " ".join(re.sub(r"^\s*\d+\s*[.)]\s*", "", line).split())[:60]
+        name, _, last = name.rpartition(" ") if re.search(r" [12]$", name) else (name, "", "")
         if name and name.lower() not in have:
-            app.db.add_student(gid, name)
+            app.db.add_student(gid, name, level=int(last or 1))
             have.add(name.lower())
             n += 1
+        elif last:      # ro‘yxatda bor o‘quvchining darajasi yangilanadi
+            app.set_level(next(s for s in app.db.students(gid) if s["name"].lower() == name.lower()), int(last))
     await state.clear()
     t, kb = group_view(app, gid)
     await m.answer(f"✅ {n} ta o‘quvchi qo‘shildi.\n\n" + t, reply_markup=kb)

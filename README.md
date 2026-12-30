@@ -17,6 +17,8 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 ## Qoidalar
 - Har o‘quvchi testni bir marta topshiradi. Ballni darhol ko‘radi, xatolarini test yakunlangach.
 - To‘g‘ri javoblar test ochilgan barcha guruhlarda yakunlangandan keyingina ko‘rsatiladi.
+- Bir darsning 1- va 2-darajasi bir xil nom bilan kiritiladi, har birining tituli alohida. Muddat ikkalasiga umumiy. O‘quvchining darajasini ustoz «Guruhlar → 🎚 Darajalar»da belgilaydi (standart: 1), unga faqat o‘sha titul ochiladi. Hisobot har daraja uchun alohida.
+- Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*9", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).
 - Kalit tuzatilsa, natijalar yangi kalit bilan qayta hisoblanadi.
 

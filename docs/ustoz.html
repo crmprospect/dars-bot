@@ -13,6 +13,9 @@
   <h1>Yangi test</h1>
   <h2><label for="title">Test nomi</label></h2>
   <input id="title" maxlength="60" placeholder="1-dars testi">
+  <p class="hint">Bir darsning ikkala darajasiga bir xil nom yozing.</p>
+  <label for="level">Daraja</label>
+  <select id="level"><option value="0">Darajasiz</option><option value="1">1-daraja</option><option value="2">2-daraja</option></select>
   <h2>Savollar tuzilishi</h2>
   <div id="secs"></div>
   <div class="acts-in"><button class="alt" id="addsec">Savol turi qo‘shish</button><button class="alt" id="ms">Milliy sertifikat (32+3+9)</button></div>
@@ -93,6 +96,7 @@ function tops() {
   save();
 }
 $("title").value = s.title; $("title").oninput = e => { s.title = e.target.value; save(); };
+$("level").value = s.level || 0; $("level").onchange = e => { s.level = +e.target.value; save(); };
 $("addsec").onclick = () => { s.secs.push(["4", 5]); secs(); };
 $("ms").onclick = () => { s.secs = [["4", 32], ["6", 3], ["w", 9]]; secs(); };
 $("addtop").onclick = () => { const last = s.tops.at(-1), from = last ? last[1] + 1 : 1; s.tops.push([from, Math.min(from + 4, types().length), ""]); tops(); $("tops").lastChild.children[2].focus(); };
@@ -113,7 +117,7 @@ $("send").onclick = () => {
   document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", miss.includes(i + 1)));
   if (miss.length) return fail(`Kaliti kiritilmagan savollar: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? "…" : ""}`);
   for (const [a, b, n] of s.tops) if (!n.trim() || a < 1 || b < a || b > ty.length) return fail(`Mavzu oralig‘ini tekshiring: ${a}–${b} ${n}`);
-  const data = JSON.stringify({k: "test", title: s.title, types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
+  const data = JSON.stringify({k: "test", title: s.title, level: s.level || 0, types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
   if (new TextEncoder().encode(data).length > 4096) return fail("Ma’lumot juda uzun. Yozma javoblar yoki mavzu nomlarini qisqartiring.");
   if (!tg || !tg.platform || tg.platform === "unknown") return fail("Sahifani Telegramdagi bot tugmasi orqali oching.");
   try { localStorage.setItem(KEY, JSON.stringify({title: "", secs: s.secs, keys: [], tops: []})); } catch (e) {}

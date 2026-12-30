@@ -9,10 +9,12 @@ CREATE TABLE IF NOT EXISTS groups(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES groups(id),
-  name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1);
+  name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
+  level INTEGER NOT NULL DEFAULT 1);  -- ustoz belgilagan daraja: 1 yoki 2
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
-  keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL);
+  keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
+  level INTEGER NOT NULL DEFAULT 0);  -- 0: darajasiz; 1, 2: bir nomli darsning darajalari
 -- test qaysi guruhga ochilgan; due = NULL bo‘lsa muddatsiz
 CREATE TABLE IF NOT EXISTS opens(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
@@ -32,6 +34,9 @@ class DB:
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
+        for table, default in (("tests", 0), ("students", 1)):
+            if "level" not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
+                self.x(f"ALTER TABLE {table} ADD COLUMN level INTEGER NOT NULL DEFAULT {default}")
 
     def all(self, q, *a):
         return self.c.execute(q, a).fetchall()
@@ -62,14 +67,14 @@ class DB:
     def by_tg(self, tg):
         return self.one("SELECT * FROM students WHERE tg_id=? AND active=1", tg)
 
-    def add_student(self, gid, name, tg=None):
-        return self.x("INSERT INTO students(group_id,name,tg_id) VALUES(?,?,?)", gid, name, tg).lastrowid
+    def add_student(self, gid, name, tg=None, level=1):
+        return self.x("INSERT INTO students(group_id,name,tg_id,level) VALUES(?,?,?,?)", gid, name, tg, level).lastrowid
 
     # ---- testlar
-    def add_test(self, title, types, keys, topics):
-        return self.x("INSERT INTO tests(title,types,keys,topics,created) VALUES(?,?,?,?,?)",
+    def add_test(self, title, types, keys, topics, level=0):
+        return self.x("INSERT INTO tests(title,types,keys,topics,created,level) VALUES(?,?,?,?,?,?)",
                       title, json.dumps(types), json.dumps(keys, ensure_ascii=False),
-                      json.dumps(topics, ensure_ascii=False), time.time()).lastrowid
+                      json.dumps(topics, ensure_ascii=False), time.time(), level).lastrowid
 
     def set_keys(self, tid, keys):
         self.x("UPDATE tests SET keys=? WHERE id=?", json.dumps(keys, ensure_ascii=False), tid)
@@ -80,6 +85,25 @@ class DB:
 
     def tests(self):
         return [self._test(r) for r in self.all("SELECT * FROM tests ORDER BY id DESC")]
+
+    def levels(self, tid):
+        """Shu darsning barcha darajalari (darajasiz test bo‘lsa, faqat o‘zi)."""
+        t = self.test(tid)
+        if not t or not t["level"]:
+            return [t] if t else []
+        return [self._test(r) for r in self.all("SELECT * FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
+
+    def done(self, tests, sid):
+        """O‘quvchi shu darsni topshirganmi? (darajasi keyin o‘zgargan bo‘lsa ham)"""
+        return any(self.sub(t["id"], sid) for t in tests)
+
+    @staticmethod
+    def mine(tests, student):
+        """Darsning shu o‘quvchi darajasiga mos testi yoki None."""
+        return next((t for t in tests if t["level"] in (0, student["level"])), None)
+
+    def missing(self, tests, student):
+        return bool(self.mine(tests, student)) and not self.done(tests, student["id"])
 
     @staticmethod
     def _test(r):
@@ -92,8 +116,9 @@ class DB:
         return self.one("SELECT * FROM opens WHERE test_id=? AND group_id=?", tid, gid)
 
     def set_open(self, tid, gid, due):
-        self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
-               "DO UPDATE SET due=excluded.due, closed_at=NULL", tid, gid, due)
+        for t in self.levels(tid):
+            self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
+                   "DO UPDATE SET due=excluded.due, closed_at=NULL", t["id"], gid, due)
 
     def due_now(self, now):
         return self.all("SELECT * FROM opens WHERE closed_at IS NULL AND due IS NOT NULL AND due<=?", now)
@@ -104,11 +129,11 @@ class DB:
 
     def pending(self, student, now):
         """O‘quvchi hali topshirmagan, ochiq testlar."""
-        return self.all(
-            "SELECT o.*, t.title FROM opens o JOIN tests t ON t.id=o.test_id "
-            "WHERE o.group_id=? AND o.closed_at IS NULL AND (o.due IS NULL OR o.due>?) "
-            "AND NOT EXISTS(SELECT 1 FROM subs s WHERE s.test_id=o.test_id AND s.student_id=?) "
-            "ORDER BY o.due IS NULL, o.due, o.test_id", student["group_id"], now, student["id"])
+        rows = self.all(
+            "SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id "
+            "WHERE o.group_id=? AND t.level IN (0,?) AND o.closed_at IS NULL AND (o.due IS NULL OR o.due>?) "
+            "ORDER BY o.due IS NULL, o.due, t.title, t.level, o.test_id", student["group_id"], student["level"], now)
+        return [o for o in rows if not self.done(self.levels(o["test_id"]), student["id"])]
 
     # ---- javoblar
     def sub(self, tid, sid):

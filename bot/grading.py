@@ -75,11 +75,18 @@ def clean_key(typ, val, n, allow_empty=False) -> str:
     return v
 
 
-def parse_test(d) -> tuple[str, list, list, list]:
+def name(t) -> str:
+    return t["title"] + (f", {t['level']}-daraja" if t["level"] else "")
+
+
+def parse_test(d) -> tuple[str, list, list, list, int]:
     """Ustoz sahifasidan kelgan testni tekshiradi."""
     title = " ".join(str(d.get("title", "")).split())[:60]
     if not title:
         raise ValueError("test nomi yozilmagan")
+    level = int(d.get("level") or 0)
+    if not 0 <= level <= 2:
+        raise ValueError("daraja noto‘g‘ri")
     types = []
     for part in str(d.get("types", "")).split(","):
         t, _, n = part.partition("*")
@@ -91,9 +98,9 @@ def parse_test(d) -> tuple[str, list, list, list]:
         raise ValueError("kalitlar soni savollar soniga mos emas")
     keys = [clean_key(t, k, i) for i, (t, k) in enumerate(zip(types, raw), 1)]
     topics = []
-    for lo, hi, name in d.get("topics") or []:
-        lo, hi, name = int(lo), int(hi), " ".join(str(name).split())[:60]
-        if not name or not 1 <= lo <= hi <= len(types):
-            raise ValueError(f"mavzu oralig‘i noto‘g‘ri: {lo}–{hi} {name}")
-        topics.append([lo, hi, name])
-    return title, types, keys, topics
+    for lo, hi, nm in d.get("topics") or []:
+        lo, hi, nm = int(lo), int(hi), " ".join(str(nm).split())[:60]
+        if not nm or not 1 <= lo <= hi <= len(types):
+            raise ValueError(f"mavzu oralig‘i noto‘g‘ri: {lo}–{hi} {nm}")
+        topics.append([lo, hi, nm])
+    return title, types, keys, topics, level

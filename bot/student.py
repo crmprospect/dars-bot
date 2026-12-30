@@ -134,12 +134,15 @@ async def submit(m: Message, d, app: App):
 
     if not o:
         return await refuse("Bu test sizning guruhingiz uchun ochiq emas.")
-    if app.db.sub(test["id"], st["id"]):
+    tests = app.db.levels(test["id"])
+    if app.db.done(tests, st["id"]):
         return await refuse("Siz bu testni allaqachon topshirgansiz. Birinchi yuborgan javobingiz hisobga olingan.")
+    if test["level"] not in (0, st["level"]):
+        return await refuse("Bu titul sizning darajangizga mos emas. Pastdagi yangi tugmani bosing.")
     # xabar Telegramga yetib kelgan vaqt hisobga olinadi: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
     at = m.date.timestamp()
     if (o["due"] and at > o["due"]) or (o["closed_at"] and not o["due"]):
-        return await refuse(f"⛔ «{e(test['title'])}» uchun muddat tugagan, javob qabul qilinmadi.")
+        return await refuse(f"⛔ «{e(g.name(test))}» uchun muddat tugagan, javob qabul qilinmadi.")
     try:
         answers = g.clean_answers(test, d.get("a"))
     except ValueError as ex:
@@ -149,16 +152,16 @@ async def submit(m: Message, d, app: App):
     ok = g.marks(test, answers)
     empty = sum(not a for a in answers)
     await m.answer(
-        f"✅ <b>{e(test['title'])}</b> qabul qilindi.\nNatija: <b>{sum(ok)}/{len(ok)}</b> ({g.pct(sum(ok), len(ok))}%)"
+        f"✅ <b>{e(g.name(test))}</b> qabul qilindi.\nNatija: <b>{sum(ok)}/{len(ok)}</b> ({g.pct(sum(ok), len(ok))}%)"
         + (f"\nBelgilanmagan savollar: {empty}" if empty else "")
         + "\n\nXatolar tahlili test yakunlangach keladi.", reply_markup=app.menu(uid))
     group = app.db.students(st["group_id"])
-    if not o["closed_at"] and all(app.db.sub(test["id"], s["id"]) for s in group):
+    if not o["closed_at"] and not any(app.db.missing(tests, s) for s in group):
         if o["due"]:
             app.spawn(app.finish(test["id"], st["group_id"], "hamma topshirdi"))
         else:
             for a in app.cfg.admins:
-                await app.send(a, f"ℹ️ <b>{e(test['title'])}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
+                await app.send(a, f"ℹ️ <b>{e(g.name(test))}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
                                   f"hamma topshirdi ({len(group)} kishi).",
                                reply_markup=ikb([("Yakunlash va hisobot", f"end:{test['id']}:{st['group_id']}")]))
 
