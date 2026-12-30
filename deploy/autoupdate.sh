@@ -14,7 +14,7 @@ notify() {
   done
 }
 git merge -q --ff-only origin/main >>"$LOG" 2>&1 || { notify "❌ Bot yangilanmadi (git)."; exit 1; }
-# titul sahifasi GitHub Pages da, shuning uchun docs/ uchun botni qayta yoqish shart emas
+# titul sahifasi Render da, shuning uchun docs/ uchun botni qayta yoqish shart emas
 git diff --name-only "$OLD" "$NEW" | grep -qvE '(\.md$|^tests/|^deploy/|^docs/)' || exit 0
 if sudo docker compose up -d --build >>"$LOG" 2>&1; then notify "✅ Bot yangilandi."
 else notify "❌ Bot yangilanmadi, eski versiya ishlayapti."; fi
