@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from . import grading as g
-from . import report
+from . import report, seed
 from .app import B_GROUPS, B_TESTS, App, e, ikb
 
 
@@ -56,8 +56,9 @@ def group_view(app, gid):
     grp, st = app.db.group(gid), app.db.students(gid)
     on = sum(bool(s["tg_id"]) for s in st)
     text = (f"👥 <b>{e(grp['name'])}</b>\nO‘quvchilar: {len(st)}, botga ulangan: {on}\n"
-            f"1-daraja: {sum(s['level'] == 1 for s in st)}, 2-daraja: {sum(s['level'] == 2 for s in st)}\n\n"
-            f"O‘quvchilar uchun havola:\nhttps://t.me/{app.username}?start={grp['code']}")
+            f"Darajani o‘zi tanlaydi: {sum(not s['level'] for s in st)}, 1-daraja: {sum(s['level'] == 1 for s in st)}, "
+            f"2-daraja: {sum(s['level'] == 2 for s in st)}\n\n"
+            f"O‘quvchilar uchun havola:\n{app.link(grp)}")
     return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")],
                      [("🎚 Darajalar", f"lv:{gid}")], [("⬅️ Guruhlar", "gl")])
 
@@ -91,7 +92,7 @@ async def c_roster(c: CallbackQuery, state: FSMContext):
     await state.set_state(S.roster)
     await state.update_data(gid=ints(c)[0])
     await c.message.answer("O‘quvchilar ro‘yxatini yuboring, har qatorda bitta familiya va ism. "
-                           "2-darajadagi o‘quvchi ismidan keyin 2 yozing (masalan: Karimova Malika 2), qolganlar 1-daraja bo‘ladi. "
+                           "2-darajadagi o‘quvchi ismidan keyin 2 yozing (masalan: Karimova Malika 2), 1-darajaga 1. Raqamsizlar o‘zi tanlaydi. "
                            "Shunda botga umuman kirmaganlar ham «yubormagan»lar ro‘yxatida ko‘rinadi.")
     await c.answer()
 
@@ -105,8 +106,8 @@ async def c_students(c: CallbackQuery, app: App):
 
 
 def levels_view(app, gid):
-    rows = [[(f"{s['level']}-daraja: {s['name']}", f"lvs:{s['id']}")] for s in app.db.students(gid)[:95]]
-    return ("Ismni bossangiz, darajasi almashadi (1 yoki 2). O‘quvchiga faqat o‘z darajasidagi titul ochiladi.",
+    rows = [[((f"{s['level']}-daraja" if s["level"] else "o‘zi tanlaydi") + f": {s['name']}", f"lvs:{s['id']}")] for s in app.db.students(gid)[:95]]
+    return ("Ismni bossangiz, almashadi: o‘zi tanlaydi → 1-daraja → 2-daraja. Daraja belgilansa, faqat o‘sha titul ochiladi.",
             ikb(*rows, [("⬅️ Guruh", f"g:{gid}")]))
 
 
@@ -118,7 +119,7 @@ async def c_levels(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith("lvs:"))
 async def c_level(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
-    app.set_level(s, 3 - s["level"])
+    app.set_level(s, (s["level"] + 1) % 3)
     await show(c, *levels_view(app, s["group_id"]))
 
 
@@ -147,9 +148,10 @@ def status(app, o):
 
 
 def tests_view(app):
-    rows = [[(t["title"] + (f" ({len(lv)} daraja)" if t["level"] else ""), f"t:{t['id']}")] for t in app.db.tests()
-            if (lv := app.db.levels(t["id"]))[0]["id"] == t["id"]][:60]
-    return ("Testni tanlang:" if rows else "Hali test yo‘q. «➕ Yangi test» tugmasini bosing."), ikb(*rows)
+    grps = app.db.groups()      # guruh bitta bo‘lsa, darrov muddat sahifasi ochiladi
+    rows = [[(x[0]["title"], f"o:{x[0]['id']}:{grps[0]['id']}" if len(grps) == 1 else f"t:{x[0]['id']}")]
+            for x in app.lessons()[:60]]
+    return ("Darsni tanlang:" if rows else "Hali test yo‘q. «➕ Yangi test» tugmasini bosing."), ikb(*rows)
 
 
 def test_view(app, tid):
@@ -197,10 +199,10 @@ def open_view(app, tid, gid):
         [("📅 Boshqa sana", f"dd:{p}")],
         [("🔒 Hozir yakunlash", f"end:{p}")] if live else [],
         [("📊 Hisobot", f"r:{p}")] if o else [],
-        [("⬅️ Test", f"t:{tid}")])
+        [("⚙️ Test tafsiloti", f"t:{tid}"), ("⬅️ Darslar", "tl")])
 
 
-@r.message(F.text == B_TESTS)
+@r.message(F.text.in_({B_TESTS, "📝 Testlar"}))
 async def m_tests(m: Message, state: FSMContext, app: App):
     await state.clear()
     t, kb = tests_view(app)
@@ -334,7 +336,9 @@ async def t_file(m: Message, app: App):
 async def t_group(m: Message, state: FSMContext, app: App):
     name = " ".join(m.text.split())[:40]
     await state.clear()
-    t, kb = group_view(app, app.db.add_group(name))
+    gid = app.db.add_group(name)
+    seed.open_for(app, gid)
+    t, kb = group_view(app, gid)
     await m.answer("✅ Guruh ochildi.\n\n" + t, reply_markup=kb)
 
 
@@ -347,7 +351,7 @@ async def t_roster(m: Message, state: FSMContext, app: App):
         name = " ".join(re.sub(r"^\s*\d+\s*[.)]\s*", "", line).split())[:60]
         name, _, last = name.rpartition(" ") if re.search(r" [12]$", name) else (name, "", "")
         if name and name.lower() not in have:
-            app.db.add_student(gid, name, level=int(last or 1))
+            app.db.add_student(gid, name, level=int(last or 0))
             have.add(name.lower())
             n += 1
         elif last:      # ro‘yxatda bor o‘quvchining darajasi yangilanadi

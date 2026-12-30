@@ -120,6 +120,10 @@ def name(t) -> str:
     return t["title"] + (f", {t['level']}-daraja" if t["level"] else "")
 
 
+def button(t) -> str:
+    return f"✍️ {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"✍️ {t['title']}"
+
+
 def parse_test(d) -> tuple[str, list, list, list, int]:
     """Ustoz sahifasidan kelgan testni tekshiradi."""
     title = " ".join(str(d.get("title", "")).split())[:60]

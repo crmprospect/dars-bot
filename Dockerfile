@@ -5,6 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY bot ./bot
+COPY testlar ./testlar
 RUN useradd -m -u 1000 bot && mkdir -p data && chown bot data
 USER bot
 CMD ["python", "-m", "bot.main"]

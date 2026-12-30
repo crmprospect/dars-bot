@@ -17,7 +17,7 @@ from . import report
 log = logging.getLogger("dars")
 e = html.escape
 WEB_VERSION = "3"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
-B_TESTS, B_GROUPS, B_NEW, B_REFRESH = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash"
+B_TESTS, B_GROUPS, B_NEW, B_REFRESH = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash"
 
 
 def ikb(*rows):
@@ -41,6 +41,9 @@ class App:
         self.tasks.discard(t)
         if not t.cancelled() and t.exception():
             log.error("fon ishida xato", exc_info=t.exception())
+
+    def link(self, grp):
+        return f"https://t.me/{self.username}?start={grp['code']}"
 
     # ---- vaqt
     def fmt(self, ts):
@@ -68,30 +71,56 @@ class App:
     # ---- menyu
     def test_url(self, test, student):
         return self.cfg.web_url + "index.html?" + urlencode({
-            "t": test["id"], "u": student["id"], "n": g.name(test), "s": g.pack_types(test["types"]),
-            "w": student["name"], "v": WEB_VERSION})
+            "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
+            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION})
 
     def menu(self, tg_id):
         rows = []
         st = self.db.by_tg(tg_id)
-        if st:
-            for o in self.db.pending(st, time.time())[:20]:
-                rows.append([KeyboardButton(text=f"✍️ {g.name(o)}",
-                                            web_app=WebAppInfo(url=self.test_url(self.db.test(o["test_id"]), st)))])
-            rows.append([KeyboardButton(text=B_REFRESH)])
-        if tg_id in self.cfg.admins:
+        admin = tg_id in self.cfg.admins
+        if admin:       # ustoz istalgan titulni ochib ko‘ra oladi
+            tests = [t for x in self.lessons()[:5] for t in x]
+        else:
+            tests = [self.db.test(o["test_id"]) for o in self.db.pending(st, time.time())[:20]] if st else []
+        prev = None
+        for t in tests:     # bir darsning darajalari bir qatorda
+            b = KeyboardButton(text=g.button(t), web_app=WebAppInfo(url=self.test_url(t, st)))
+            if t["level"] and prev == t["title"]:
+                rows[-1].append(b)
+            else:
+                rows.append([b])
+            prev = t["title"] if t["level"] else None
+        if admin:
+            rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_GROUPS)])
             rows.append([KeyboardButton(text=B_NEW, web_app=WebAppInfo(
                 url=f"{self.cfg.web_url}ustoz.html?v={WEB_VERSION}"))])
-            rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_GROUPS)])
+        elif st:
+            rows.append([KeyboardButton(text=B_REFRESH)])
         return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True) if rows else None
+
+    def lessons(self):
+        """Darslar, yangisi birinchi; har biri darajalar ro‘yxati."""
+        out = {}
+        for t in self.db.tests():
+            out.setdefault((t["title"], 0 if t["level"] else t["id"]), []).append(t)
+        return [sorted(x, key=lambda t: t["level"]) for x in out.values()]
+
+    def open_all(self, tid):
+        """Tayyor darsni hali ochilmagan guruhlarga muddatsiz ochadi va o‘quvchilarga xabar beradi."""
+        for grp in self.db.groups():
+            if not any(self.db.open_(t["id"], grp["id"]) for t in self.db.levels(tid)):
+                self.db.set_open(tid, grp["id"], None)
+                self.spawn(self.announce(tid, grp["id"]))
 
     def pending_text(self, st):
         items = self.db.pending(st, time.time())
         if not items:
             return "Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."
+        choose = "" if st["level"] or not any(o["level"] for o in items) \
+            else "\nDarajangizni tanlang: har darsda bittasini topshirasiz."
         lines = [f"• <b>{e(g.name(o))}</b>: " + (f"{self.fmt(o['due'])} gacha" if o["due"] else "muddat hali qo‘yilmagan")
                  for o in items]
-        return "Ochiq testlar:\n" + "\n".join(lines) + "\n\nTitulni ochish uchun pastdagi ✍️ tugmani bosing."
+        return "Ochiq testlar:\n" + "\n".join(lines) + "\n\nTitulni ochish uchun pastdagi ✍️ tugmani bosing." + choose
 
     # ---- yuborish
     async def send(self, chat_id, text, **kw):
@@ -144,17 +173,16 @@ class App:
         for s in self.db.students(gid):
             if s["tg_id"]:
                 mine = [t for t in tests if self.db.sub(t["id"], s["id"])]
-                for part in [p for t in mine for p in report.split(self.personal(t, s, show_key))]:
+                for part in [p for t in mine for p in report.split(self.personal(t, self.db.sub(t["id"], s["id"])["answers"], show_key))]:
                     await self.send(s["tg_id"], part, reply_markup=self.menu(s["tg_id"]))
                 if self.db.missing(tests, s):
                     await self.send(s["tg_id"], f"🔒 <b>{e(tests[0]['title'])}</b> yakunlandi.\nSiz bu testni topshirmadingiz.",
                                     reply_markup=self.menu(s["tg_id"]))
                 await asyncio.sleep(0.05)
 
-    def personal(self, test, s, show_key):
-        sub = self.db.sub(test["id"], s["id"])
-        head = f"🔒 <b>{e(g.name(test))}</b> yakunlandi.\n"
-        m = g.marks(test, sub["answers"])
+    def personal(self, test, answers, show_key, state="🔒 {} yakunlandi."):
+        head = state.format(f"<b>{e(g.name(test))}</b>") + "\n"
+        m = g.marks(test, answers)
         ball, n, lab = g.score(test["types"], m), g.total(test["types"]), g.labels(test["types"])
         out = [head + f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)"]
         weak = g.weak(g.by_topic(test, m))
@@ -163,7 +191,7 @@ class App:
         bad = [i for i, ok in enumerate(m) if not ok]
         if bad and show_key:
             out.append("\n❌ Xatolar:\n" + "\n".join(
-                f"{lab[i]}. siz: {e(sub['answers'][i][:40]) or 'belgilanmagan'}, "
+                f"{lab[i]}. siz: {e(answers[i][:40]) or 'belgilanmagan'}, "
                 f"to‘g‘ri: <b>{e(test['keys'][i].split('/')[0][:60])}</b>" for i in bad))
         elif bad:
             out.append("\n❌ Xato savollar: " + ", ".join(lab[i] for i in bad))

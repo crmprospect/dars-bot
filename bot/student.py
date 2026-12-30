@@ -3,13 +3,16 @@ import json
 import logging
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
 from . import grading as g
+from . import seed
 from .app import B_REFRESH, App, e, ikb
+from .report import split
 
 r = Router()
 r.message.filter(F.chat.type == "private")
@@ -41,11 +44,22 @@ async def start(m: Message, command: CommandObject, state: FSMContext, app: App)
         return await m.answer(app.pending_text(st), reply_markup=app.menu(m.from_user.id))
     if m.from_user.id in app.cfg.admins:
         return await m.answer(
-            "Assalomu alaykum, ustoz!\n\n1. <b>Guruhlar</b>: guruh oching, havolasini o‘quvchilarga yuboring.\n"
-            "2. <b>Yangi test</b>: titul tuzilishi, kalit va mavzularni kiriting.\n"
-            "3. <b>Testlar</b>: testni guruhga oching, dars o‘tgach muddat qo‘ying.",
+            admin_help(app),
             reply_markup=app.menu(m.from_user.id))
     await m.answer("Assalomu alaykum! Testlarga qo‘shilish uchun ustoz bergan guruh havolasini oching.")
+
+
+def admin_help(app):
+    if seed.waiting(app):
+        return "Assalomu alaykum, ustoz! Tayyor testlarni ochish uchun Claude bergan /kalit xabarini shu yerga yuboring."
+    out = ["Assalomu alaykum, ustoz!"]
+    if app.db.tests():
+        out.append("Testlar tayyor. Titulni ko‘rish uchun pastdagi ✍️ daraja tugmasini bosing.")
+    grps = app.db.groups()
+    if len(grps) == 1:
+        out.append(f"O‘quvchilarga shu havolani yuboring:\n{app.link(grps[0])}")
+    out.append("Dars o‘tgach: <b>⏰ Muddat va natijalar</b> → dars → «Ertaga 23:59».")
+    return "\n\n".join(out)
 
 
 async def ask_name(m, state, grp):
@@ -104,6 +118,21 @@ async def myid(m: Message):
     await m.answer(f"Telegram ID: <code>{m.from_user.id}</code>")
 
 
+@r.message(Command("kalit"))
+async def kalit(m: Message, command: CommandObject, app: App):
+    if m.from_user.id not in app.cfg.admins:
+        return
+    try:
+        await m.delete()
+    except TelegramAPIError:
+        pass
+    if not seed.set_key(app, (command.args or "").strip()):
+        return await m.answer("❌ Kalit mos kelmadi. Xabarni to‘liq nusxalab yuboring.")
+    done = seed.load(app)
+    await m.answer(("✅ Tayyor: " + ", ".join(e(x) for x in done) + ".\n\n" if done else "") + admin_help(app),
+                   reply_markup=app.menu(m.from_user.id))
+
+
 @r.message(F.web_app_data)
 async def web_data(m: Message, state: FSMContext, app: App):
     try:
@@ -118,16 +147,30 @@ async def web_data(m: Message, state: FSMContext, app: App):
         return await submit(m, d, app)
 
 
+async def preview(m: Message, test, d, app: App):
+    """Ustoz titulni sinab ko‘rdi: natija ko‘rsatiladi, lekin saqlanmaydi."""
+    try:
+        answers = g.clean_answers(test, d.get("a"))
+    except ValueError:
+        return await m.answer("Titul eskirgan. Yangi tugmani bosing.", reply_markup=app.menu(m.from_user.id))
+    for part in split(app.personal(test, answers, True, "👁 {}: sinov, natija saqlanmadi.")):
+        await m.answer(part, reply_markup=app.menu(m.from_user.id))
+
+
 async def submit(m: Message, d, app: App):
     uid = m.from_user.id
     st = app.db.by_tg(uid)
-    if not st:
-        return await m.answer("Avval ustoz bergan guruh havolasi orqali ro‘yxatdan o‘ting.")
     try:
         test = app.db.test(int(d.get("t")))
     except (TypeError, ValueError):
         test = None
-    o = app.db.open_(test["id"], st["group_id"]) if test else None
+    o = app.db.open_(test["id"], st["group_id"]) if test and st else None
+    at = m.date.timestamp()     # xabar Telegramga yetib kelgan vaqt: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
+    if uid in app.cfg.admins and test and not (
+            o and not o["closed_at"] and (not o["due"] or at <= o["due"]) and not app.db.done(app.db.levels(test["id"]), st["id"])):
+        return await preview(m, test, d, app)
+    if not st:
+        return await m.answer("Avval ustoz bergan guruh havolasi orqali ro‘yxatdan o‘ting.")
 
     async def refuse(text):
         await m.answer(text, reply_markup=app.menu(uid))
@@ -137,10 +180,8 @@ async def submit(m: Message, d, app: App):
     tests = app.db.levels(test["id"])
     if app.db.done(tests, st["id"]):
         return await refuse("Siz bu testni allaqachon topshirgansiz. Birinchi yuborgan javobingiz hisobga olingan.")
-    if test["level"] not in (0, st["level"]):
+    if test not in app.db.mine(tests, st):
         return await refuse("Bu titul sizning darajangizga mos emas. Pastdagi yangi tugmani bosing.")
-    # xabar Telegramga yetib kelgan vaqt hisobga olinadi: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
-    at = m.date.timestamp()
     if (o["due"] and at > o["due"]) or (o["closed_at"] and not o["due"]):
         return await refuse(f"⛔ «{e(g.name(test))}» uchun muddat tugagan, javob qabul qilinmadi.")
     try:

@@ -9,15 +9,19 @@ O‘quvchi Telegram ichida ochiladigan titulni belgilab yuboradi, bot tekshiradi
 Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilmasin.
 
 ## Ustoz uchun
-1. **👥 Guruhlar**: guruh oching, o‘quvchilar ro‘yxatini kiriting, havolani guruhga tashlang.
-2. **➕ Yangi test**: nom, savollar tuzilishi, kalit, mavzular.
-3. **📝 Testlar** → test → guruh: «Muddatsiz ochish» (oldindan yechish uchun). Dars o‘tgach «Ertaga 23:59» yoki boshqa sana.
-4. Muddat tugaganda yoki hamma topshirganda hisobot (rasm va matn) o‘zi keladi, guruhga yo‘naltirasiz.
+1. Bir marta `/kalit ...` xabarini botga yuborasiz: `testlar/` dagi tayyor testlar ochiladi, guruh bo‘lmasa bittasi o‘zi yaratiladi, testlar guruhga muddatsiz ochiladi.
+2. Guruh havolasini o‘quvchilarga yuborasiz. O‘quvchi «1-daraja» yoki «2-daraja» tugmasini bosadi, mos titul ochiladi.
+3. Dars o‘tgach **⏰ Muddat va natijalar** → dars → «Ertaga 23:59». Hisobot (rasm va matn) o‘zi keladi.
+
+Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
+
+## Yangi dars qo‘shish
+Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. Bot yangilanganda darsni o‘zi yuklaydi va guruhlarga ochadi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
 
 ## Qoidalar
 - Har o‘quvchi testni bir marta topshiradi. Ballni darhol ko‘radi, xatolarini test yakunlangach.
 - To‘g‘ri javoblar test ochilgan barcha guruhlarda yakunlangandan keyingina ko‘rsatiladi.
-- Bir darsning 1- va 2-darajasi bir xil nom bilan kiritiladi, har birining tituli alohida. Muddat ikkalasiga umumiy. O‘quvchining darajasini ustoz «Guruhlar → 🎚 Darajalar»da belgilaydi (standart: 1), unga faqat o‘sha titul ochiladi. Hisobot har daraja uchun alohida.
+- Bir darsning 1- va 2-darajasi bir xil nom bilan kiritiladi, har birining tituli alohida. Muddat ikkalasiga umumiy. O‘quvchi darajani o‘zi tanlaydi va har darsda bittasini topshiradi. Ustoz «Guruhlar → 🎚 Darajalar»da darajani belgilab qo‘ysa, faqat o‘sha titul ochiladi. Hisobot har daraja uchun alohida.
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).

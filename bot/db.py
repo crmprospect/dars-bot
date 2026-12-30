@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS groups(
 CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES groups(id),
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
-  level INTEGER NOT NULL DEFAULT 1);  -- ustoz belgilagan daraja: 1 yoki 2
+  level INTEGER NOT NULL DEFAULT 0);  -- 0: darajani o‘zi tanlaydi; 1, 2: ustoz belgilagan
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS subs(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
   student_id INTEGER NOT NULL REFERENCES students(id),
   answers TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(test_id, student_id));
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
 
@@ -34,9 +35,12 @@ class DB:
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
-        for table, default in (("tests", 0), ("students", 1)):
+        for table, default in (("tests", 0), ("students", 0)):
             if "level" not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN level INTEGER NOT NULL DEFAULT {default}")
+        if self.one("PRAGMA user_version")[0] < 1:      # avval standart daraja 1 edi, endi «o‘zi tanlaydi»
+            self.x("UPDATE students SET level=0 WHERE level=1")
+            self.x("PRAGMA user_version=1")
 
     def all(self, q, *a):
         return self.c.execute(q, a).fetchall()
@@ -50,6 +54,13 @@ class DB:
     # ---- guruh va o‘quvchilar
     def add_group(self, name):
         return self.x("INSERT INTO groups(name,code) VALUES(?,?)", name, secrets.token_hex(4)).lastrowid
+
+    def get(self, k):
+        r = self.one("SELECT v FROM kv WHERE k=?", k)
+        return r and r["v"]
+
+    def put(self, k, v):
+        self.x("INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, v)
 
     def group(self, gid):
         return self.one("SELECT * FROM groups WHERE id=?", gid)
@@ -67,7 +78,7 @@ class DB:
     def by_tg(self, tg):
         return self.one("SELECT * FROM students WHERE tg_id=? AND active=1", tg)
 
-    def add_student(self, gid, name, tg=None, level=1):
+    def add_student(self, gid, name, tg=None, level=0):
         return self.x("INSERT INTO students(group_id,name,tg_id,level) VALUES(?,?,?,?)", gid, name, tg, level).lastrowid
 
     # ---- testlar
@@ -99,8 +110,8 @@ class DB:
 
     @staticmethod
     def mine(tests, student):
-        """Darsning shu o‘quvchi darajasiga mos testi yoki None."""
-        return next((t for t in tests if t["level"] in (0, student["level"])), None)
+        """Darsning shu o‘quvchiga ochiladigan testlari: darajasi belgilanmagan bo‘lsa, hammasi."""
+        return [t for t in tests if not t["level"] or student["level"] in (0, t["level"])]
 
     def missing(self, tests, student):
         return bool(self.mine(tests, student)) and not self.done(tests, student["id"])
@@ -131,7 +142,7 @@ class DB:
         """O‘quvchi hali topshirmagan, ochiq testlar."""
         rows = self.all(
             "SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id "
-            "WHERE o.group_id=? AND t.level IN (0,?) AND o.closed_at IS NULL AND (o.due IS NULL OR o.due>?) "
+            "WHERE o.group_id=? AND (t.level=0 OR ? IN (0, t.level)) AND o.closed_at IS NULL AND (o.due IS NULL OR o.due>?) "
             "ORDER BY o.due IS NULL, o.due, t.title, t.level, o.test_id", student["group_id"], student["level"], now)
         return [o for o in rows if not self.done(self.levels(o["test_id"]), student["id"])]
 

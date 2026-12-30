@@ -1,5 +1,6 @@
 """Ishga tushirish: python -m bot.main"""
 import asyncio
+import html
 import logging
 
 from aiogram import Bot, Dispatcher
@@ -7,7 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import LinkPreviewOptions
 
-from . import admin, config, student
+from . import admin, config, seed, student
 from .app import App
 from .db import DB
 
@@ -27,6 +28,10 @@ async def main():
     app.username = (await bot.me()).username
     if not cfg.admins:
         logging.warning("ADMIN_IDS bo‘sh: botga /myid yozing va raqamni .env ga kiriting")
+    new = seed.load(app)
+    if new:
+        for a in cfg.admins:
+            await app.send(a, "📚 Yangi testlar tayyor: " + ", ".join(map(html.escape, new)) + ".", reply_markup=app.menu(a))
     app.spawn(app.scheduler())
     await dispatcher(app).start_polling(bot)
 

@@ -25,6 +25,8 @@ class Report:
     title: str
     group: str
     total: int
+    free: bool = False       # darajani o‘quvchilar o‘zi tanlaydi: «5/12» o‘rniga «5 kishi»
+    show_missing: bool = True
     rows: list = field(default_factory=list)      # topshirganlar, yuqoridan pastga
     missing: list = field(default_factory=list)
     topics: list = field(default_factory=list)    # guruh bo‘yicha (mavzu, foiz)
@@ -41,7 +43,15 @@ def build(db, tests, gid) -> list[Report]:
     st = db.students(gid)
     out = [_build(db, t, gid, st) for t in tests]
     for t, r in zip(tests, out):
-        r.missing = [s["name"] for s in st if db.missing(tests, s) and db.mine(tests, s)["id"] == t["id"]]
+        r.missing = [s["name"] for s in st if s["level"] and db.missing(tests, s) and t in db.mine(tests, s)]
+    free = [s["name"] for s in st if not s["level"]]
+    if len(tests) == 1:
+        out[0].missing = [s["name"] for s in st if db.missing(tests, s)]
+    elif free:      # tanlab topshirmaganlar bitta joyda: natijasi bor oxirgi bo‘limda
+        last = next((r for r in reversed(out) if r.rows), out[0])
+        last.missing = sorted(last.missing + [s["name"] for s in st if not s["level"] and db.missing(tests, s)], key=str.lower)
+        for r in out:
+            r.free, r.show_missing = True, bool(r.missing)
     return [r for r in out if r.rows or r.missing] or out[:1]
 
 
@@ -84,7 +94,7 @@ def flaw(row: Row, r: Report) -> str:
 def text(r: Report) -> str:
     e = html.escape
     out = [f"📊 <b>{e(r.title)}</b>, {e(r.group)}",
-           f"Topshirdi: <b>{len(r.rows)}/{len(r.rows) + len(r.missing)}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>", ""]
+           f"Topshirdi: <b>{len(r.rows)}{' kishi' if r.free else f'/{len(r.rows) + len(r.missing)}'}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>", ""]
     for i, row in enumerate(r.rows, 1):
         out.append(f"{i}. <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%)\n    {e(flaw(row, r))}")
     if r.missing:
@@ -159,7 +169,7 @@ def _page(r, rows, idx, count) -> bytes:
     y += 60
     if idx == 0:
         cells = [("O‘rtacha", f"{r.avg}%", _color(r.avg)), ("Topshirdi", str(len(r.rows)), INK),
-                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)]
+                 ("Yubormadi", str(len(r.missing)), RED if r.missing else INK)][:3 if r.show_missing else 2]
         for i, (lab, val, col) in enumerate(cells):
             x = PAD + i * (W - 2 * PAD) // 3
             d.text((x, y), val, font=_f(56, True), fill=col)
