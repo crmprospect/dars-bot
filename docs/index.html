@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Javoblar varaqasi</title>
+<link rel="stylesheet" href="style.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<main class="sheet">
+  <h1 id="title">Javoblar varaqasi</h1>
+  <div class="who"><span>O‘quvchi</span><b id="who"></b></div>
+  <p class="hint">Doirachani bosib belgilang. Qayta bossangiz, belgi o‘chadi.</p>
+  <div id="qs"></div>
+</main>
+<div class="bar"><div><span class="count"><b id="done">0</b> / <span id="all">0</span> belgilandi</span>
+<button class="go" id="send">Yuborish</button></div></div>
+<dialog id="dlg">
+  <h2>Javoblarni yuborasizmi?</h2>
+  <p id="left"></p>
+  <p>Yuborgandan keyin o‘zgartirib bo‘lmaydi.</p>
+  <p class="err" id="err" role="alert"></p>
+  <div class="acts"><button class="alt" id="no">Qaytish</button><button class="go" id="yes">Yuborish</button></div>
+</dialog>
+<script>
+const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id);
+const p = new URLSearchParams(location.search), L = {4: "ABCD", 6: "ABCDEF"};
+const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 100)).fill(t); });
+const store = `titul:${p.get("t")}:${p.get("u")}`;
+let a = [];
+try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
+a = types.map((t, i) => typeof a[i] === "string" ? a[i] : "");
+$("title").textContent = p.get("n") || "Javoblar varaqasi";
+$("who").textContent = p.get("w") || "";
+$("all").textContent = types.length;
+
+function save() {
+  try { localStorage.setItem(store, JSON.stringify(a)); } catch (e) {}
+  $("done").textContent = a.filter(x => x.trim()).length;
+}
+types.forEach((t, i) => {
+  const q = document.createElement("div"), n = document.createElement("span");
+  q.className = "q"; n.className = "n"; n.textContent = i + 1; q.append(n);
+  if (t === "w") {
+    const inp = document.createElement("input");
+    inp.maxLength = 100; inp.value = a[i]; inp.placeholder = "Javobni yozing"; inp.autocomplete = "off";
+    inp.autocapitalize = "off"; inp.spellcheck = false; inp.setAttribute("aria-label", `${i + 1}-savol javobi`);
+    inp.oninput = () => { a[i] = inp.value; q.classList.remove("miss"); save(); };
+    q.append(inp);
+  } else {
+    const bs = document.createElement("div"); bs.className = "bs";
+    bs.setAttribute("role", "group"); bs.setAttribute("aria-label", `${i + 1}-savol`);
+    for (const c of L[t]) {
+      const b = document.createElement("button"), o = document.createElement("i");
+      b.className = "b"; b.type = "button"; o.textContent = c; b.append(o); b.setAttribute("aria-pressed", a[i] === c);
+      b.onclick = () => {
+        a[i] = a[i] === c ? "" : c;
+        [...bs.children].forEach(x => x.setAttribute("aria-pressed", x.textContent === a[i]));
+        q.classList.remove("miss"); save();
+        if (tg && tg.HapticFeedback) try { tg.HapticFeedback.selectionChanged(); } catch (e) {}
+      };
+      bs.append(b);
+    }
+    q.append(bs);
+  }
+  $("qs").append(q);
+});
+save();
+$("send").onclick = () => {
+  const miss = a.map((x, i) => x.trim() ? 0 : i + 1).filter(Boolean);
+  document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", !a[i].trim()));
+  $("left").textContent = miss.length ? `${miss.length} ta savol belgilanmagan: ${miss.slice(0, 15).join(", ")}${miss.length > 15 ? "…" : ""}` : "Hamma savol belgilangan.";
+  $("err").textContent = "";
+  $("dlg").showModal();
+};
+$("no").onclick = () => $("dlg").close();
+$("yes").onclick = () => {
+  const data = JSON.stringify({k: "ans", t: +p.get("t"), a: a.map(x => x.trim())});
+  if (new TextEncoder().encode(data).length > 4096) return $("err").textContent = "Yozma javoblar juda uzun. Ularni qisqartiring.";
+  if (!tg || !tg.platform || tg.platform === "unknown") return $("err").textContent = "Titulni Telegramdagi bot tugmasi orqali oching.";
+  tg.sendData(data);
+};
+if (tg) { try { tg.ready(); tg.expand(); tg.enableClosingConfirmation(); tg.disableVerticalSwipes(); } catch (e) {} }
+</script>
+</body>
+</html>

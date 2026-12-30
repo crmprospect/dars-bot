@@ -1,0 +1,13 @@
+services:
+  bot:
+    build: .
+    container_name: dars-bot
+    env_file: .env
+    environment:
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data:Z   # baza shu yerda saqlanadi, o‘chirilmasin
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

@@ -1,0 +1,48 @@
+/* Titul: bosma javoblar varaqasi. Pushti bosma chiziq, grafit qalam. */
+:root{--ink:#a8265b;--tint:#fbeef3;--rule:#e9c3d1;--lead:#23262d;--soft:#6b6670;--paper:#fff;--desk:#efe9ec;--bad:#b3261e}
+*{box-sizing:border-box;margin:0}
+html{color-scheme:light;-webkit-text-size-adjust:100%}
+body{background:var(--desk);color:var(--lead);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--lead);outline-offset:2px}
+.sheet{background:var(--paper);max-width:860px;margin:0 auto;padding:20px 16px 24px}
+h1{font-size:24px;line-height:1.2;text-wrap:balance;overflow-wrap:anywhere}
+h2{font-size:17px;margin:28px 0 8px;color:var(--ink)}
+.who{display:flex;gap:10px;align-items:baseline;border-bottom:2px solid var(--ink);padding:14px 0 6px;margin-bottom:6px}
+.who span{color:var(--ink);font-size:14px}.who b{overflow-wrap:anywhere;min-width:0}
+.hint{color:var(--soft);font-size:14px;margin:6px 0}
+/* savollar */
+.q{display:flex;align-items:center;gap:8px;min-height:52px;border-bottom:1px solid var(--rule);position:relative;padding-left:14px;break-inside:avoid}
+.q::before{content:"";position:absolute;left:0;top:50%;width:6px;height:14px;margin-top:-7px;background:var(--lead)}
+.q:nth-child(10n+1):not(:first-child){border-top:2px solid var(--ink)}
+.q .n{width:28px;flex:none;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
+.q.miss{background:var(--tint)}
+.bs{display:flex;gap:2px}
+.b{width:44px;height:44px;padding:0;border:0;background:none;display:grid;place-items:center}
+.b i{width:34px;height:34px;border:1.5px solid var(--ink);border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:15px;color:var(--ink)}
+.b[aria-pressed=true] i{background:var(--lead);border-color:var(--lead);color:#fff;font-weight:700}
+.q input{flex:1;min-width:0}
+input,select,textarea{border:1.5px solid var(--rule);border-radius:6px;padding:9px 10px;background:#fff;width:100%;font-size:16px}
+input:focus,select:focus,textarea:focus{border-color:var(--ink)}
+@media(min-width:720px){#qs{columns:2;column-gap:36px}}
+/* pastki panel */
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--paper);border-top:2px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom));z-index:2}
+.bar>div{max-width:828px;margin:0 auto;display:flex;align-items:center;gap:14px;justify-content:space-between}
+.count{font-variant-numeric:tabular-nums}.count b{font-size:20px}
+.go{background:var(--ink);color:#fff;border:0;border-radius:8px;min-height:48px;padding:0 24px;font-weight:700;white-space:nowrap}
+.go:active{background:#8a1c49}
+.alt{background:none;border:1.5px solid var(--ink);color:var(--ink);border-radius:8px;min-height:44px;padding:0 14px;font-weight:600}
+dialog{border:0;border-radius:12px;padding:22px;width:min(420px,calc(100vw - 32px));margin:auto;color:var(--lead)}
+dialog::backdrop{background:rgba(35,38,45,.55)}
+dialog h2{margin:0 0 8px;color:var(--lead);font-size:20px}
+dialog .acts{display:flex;gap:10px;margin-top:20px}dialog .acts button{flex:1;min-height:48px}
+.err{color:var(--bad);font-weight:600;margin-top:10px}
+.err:empty{display:none}
+/* ustoz sahifasi */
+.row{display:flex;gap:8px;align-items:center;margin:8px 0}
+.row .num{width:76px;flex:none}.row .x{flex:none;width:44px;height:44px;border:0;background:none;color:var(--ink);font-size:24px}
+.acts-in{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+label{display:block;font-weight:600;margin-bottom:4px}
+#tops .row{flex-wrap:wrap;border-bottom:1px solid var(--rule);padding-bottom:10px}
+#tops .row input:not(.num){order:5;flex:1 0 100%}#tops .x{margin-left:auto}
