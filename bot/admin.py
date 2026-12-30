@@ -28,6 +28,7 @@ r.callback_query.filter(IsAdmin())
 
 class S(StatesGroup):
     group = State()
+    rename = State()
     roster = State()
     due = State()
     key = State()
@@ -59,7 +60,8 @@ def group_view(app, gid):
             f"\n"
             f"O‘quvchilar uchun havola:\n{app.link(grp)}")
     return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")],
-                     [("🎚 Darajalar", f"lv:{gid}")], [("⬅️ Guruhlar", "gl")])
+                     [("🎚 Darajalar", f"lv:{gid}"), ("✏️ Guruh nomi", f"gn:{gid}")],
+                     [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")])
 
 
 @r.message(F.text == B_GROUPS)
@@ -80,6 +82,32 @@ async def c_gnew(c: CallbackQuery, state: FSMContext):
     await state.set_state(S.group)
     await c.message.answer("Guruh nomini yozing (masalan: 11-A yoki Dushanba 15:00).")
     await c.answer()
+
+
+@r.callback_query(F.data.startswith("gn:"))
+async def c_rename(c: CallbackQuery, state: FSMContext):
+    await c.answer()
+    await state.set_state(S.rename)
+    await state.update_data(gid=ints(c)[0])
+    await c.message.answer("Guruhning yangi nomini yozing. O‘quvchilar guruh tanlashda shu nomni ko‘radi.")
+
+
+@r.message(S.rename, F.text)
+async def t_rename(m: Message, state: FSMContext, app: App):
+    gid = (await state.get_data())["gid"]
+    await state.clear()
+    app.db.x("UPDATE groups SET name=? WHERE id=?", " ".join(m.text.split())[:40], gid)
+    t, kb = group_view(app, gid)
+    await m.answer("✅ Nomi o‘zgardi.\n\n" + t, reply_markup=kb)
+
+
+@r.callback_query(F.data.startswith("gd:"))
+async def c_hide(c: CallbackQuery, app: App):
+    gid = ints(c)[0]
+    if app.db.students(gid):
+        return await c.answer("Guruhda o‘quvchi bor. Avval ularni boshqa guruhga o‘tkazing.", show_alert=True)
+    app.db.hide_group(gid)
+    await show(c, *groups_view(app), toast="Guruh o‘chirildi")
 
 
 @r.callback_query(F.data.startswith("g:"))
@@ -129,9 +157,32 @@ async def c_student(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
     done = [(t, h) for x in reversed(app.lessons()) for t in x if (h := app.db.history(t["id"], s["id"]))]
     res = "".join(f"\n• {e(g.name(t))}: {' → '.join(f'{p}%' for p in h[-8:])}" for t, h in done[-30:])
-    await show(c, f"👤 <b>{e(s['name'])}</b>\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
+    await show(c, f"👤 <b>{e(s['name'])}</b>\nGuruhi: {e(app.db.group(s['group_id'])['name'])}\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
+        [("🔀 Boshqa guruhga o‘tkazish", f"sm:{s['id']}")] if len(app.db.groups()) > 1 else [],
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],
         [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
+
+
+@r.callback_query(F.data.startswith("sm:"))
+async def c_move(c: CallbackQuery, app: App):
+    s = app.db.student(ints(c)[0])
+    await show(c, f"<b>{e(s['name'])}</b> qaysi guruhga o‘tadi?", ikb(
+        *[[(x["name"], f"sg:{s['id']}:{x['id']}")] for x in app.db.groups() if x["id"] != s["group_id"]],
+        [("⬅️ Orqaga", f"s:{s['id']}")]))
+
+
+@r.callback_query(F.data.startswith("sg:"))
+async def c_move_do(c: CallbackQuery, app: App):
+    sid, gid = ints(c)
+    s, grp = app.db.student(sid), app.db.group(gid)
+    if not s["active"] or not grp["active"] or s["group_id"] == gid:
+        return await c.answer("O‘zgarish yo‘q.")
+    old = s["group_id"]
+    app.db.move(sid, gid)
+    await show(c, *group_view(app, old), toast=f"✅ {s['name']} → {grp['name']}"[:190])
+    if s["tg_id"]:
+        await app.send(s["tg_id"], f"Ustoz sizni «{e(grp['name'])}» guruhiga o‘tkazdi.\n\n" + app.pending_text(app.db.student(sid)),
+                       reply_markup=app.menu(s["tg_id"]))
 
 
 @r.callback_query(F.data.startswith(("su:", "sd:")))
@@ -155,7 +206,7 @@ def tests_view(app):
     if len(grps) == 1:
         return group_tests(app, grps[0]["id"])
     if grps:
-        return "Qaysi guruh uchun?", ikb(*[[(x["name"], f"tg:{x['id']}")] for x in grps])
+        return "Testni qaysi guruhga ochasiz?", ikb(*[[(x["name"], f"tg:{x['id']}")] for x in grps])
     rows = [[(x[0]["title"], f"t:{x[0]['id']}")] for x in reversed(app.lessons()[:80])]
     return ("Darsni tanlang:" if rows else "Hali test yo‘q."), ikb(*rows)
 
@@ -168,7 +219,7 @@ def group_tests(app, gid):
         txt = "; ".join((f"{t['level']}-daraja, " if t["level"] else "") + status(app, o) for t, o in live) or "ochilmagan"
         rows.append([(f"{mark} {x[0]['title'].removesuffix(' testi')}: {txt}", f"l:{x[0]['id']}:{gid}")])
     many = [("☑️ Bir nechtasini tanlash", f"ms:{gid}")] if len(rows) > 1 else []
-    return (f"👥 <b>{e(grp['name'])}</b>\nDarsni bosing, darajani tanlab, muddat qo‘ying. Ochmaguningizcha test o‘quvchilarga ko‘rinmaydi."
+    return (f"👥 <b>{e(grp['name'])}</b>\nDarsni bosing, darajani tanlab, muddat qo‘ying. Test faqat shu guruhga ochiladi, boshqalarga ko‘rinmaydi."
             if rows else "Hali test yo‘q."), ikb(many, *rows, [("⬅️ Guruhlar", "tl")] if len(app.db.groups()) > 1 else [])
 
 

@@ -109,12 +109,13 @@ async def setup(env, *groups):
     await env.tap(ADMIN, "ga:1")
     await env.say(ADMIN, "1. Aliyev Vali\n2. Karimova Malika\n\nSobirov Anvar")
     code = env.db.group(1)["code"]
-    for uid, sid in ((10, 1), (11, 2)):
+    for uid, name in ((10, "vali  ALIYEV"), (11, "Karimova Malika")):
         assert "Telefon" in text(await env.say(uid, f"/start {code}"))
-        assert "Telefon" in text(await env.tap(uid, f"me:{sid}:{code}")) and not env.db.by_tg(uid)     # raqamsiz o‘tmaydi
+        assert "Telefon" in text(await env.say(uid, name)) and not env.db.by_tg(uid)     # raqamsiz o‘tmaydi
         assert "boshqa odam" in text(await env.phone(uid, 999))
-        assert "tanlang" in text(await env.phone(uid))
-        await env.tap(uid, f"me:{sid}:{code}")
+        assert "Familiya" in text(await env.phone(uid))
+        await env.say(uid, name)
+    assert [env.db.by_tg(u)["id"] for u in (10, 11)] == [1, 2]      # ustoz kiritgan ro‘yxatga ulandi
     return code
 
 
@@ -127,9 +128,6 @@ def test_full_flow(tmp_path):
         env = Env(tmp_path)
         code = await setup(env)
         assert env.db.by_tg(10)["phone"] == "+9989010"
-        # band ismni boshqa odam ololmaydi
-        await env.tap(12, f"me:1:{code}")
-        assert env.db.by_tg(12) is None
         out = await env.say(ADMIN, data=TEST)
         assert "saqlandi" in text(out)
         # ochilmagan testga javob o‘tmaydi
@@ -170,7 +168,7 @@ def test_full_flow(tmp_path):
         # kech qolgan o‘quvchi
         await env.say(13, f"/start {code}")
         await env.phone(13)
-        assert "majburiy" in text(await env.tap(13, f"me:3:{code}"))
+        assert "majburiy" in text(await env.say(13, "Sobirov Anvar"))
         assert "100%" in text(await env.say(13, data=ans("A", "B", "F", "Mehrob")))
         assert "muddatdan keyin" in text(await env.tap(ADMIN, "r:1:1"))
         # muddat tugagandan keyin qo‘shilgan o‘quvchiga eski test qarz bo‘lmaydi
@@ -186,7 +184,6 @@ def test_all_submitted_closes_and_key_hidden(tmp_path):
         code = await setup(env, "11-A", "11-B")
         await env.say(13, f"/start {code}")
         await env.phone(13)
-        await env.tap(13, f"new:{code}")
         assert "to‘liq" in text(await env.say(13, "Ali"))
         await env.say(13, "Yangi Bola")
         env.db.x("UPDATE students SET active=0 WHERE id=3")
@@ -299,8 +296,6 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         for uid in (10, 11, 12):
             await env.say(uid, f"/start {code}")
             await env.phone(uid)
-            if uid > 10:
-                await env.tap(uid, f"new:{code}")
             assert buttons(await env.say(uid, f"Familiya Ism{uid}"), uid) == both[:1]
         await env.say(11, data=ans("A", "B", "F", "x", t=1))
         out = await env.tap(ADMIN, "tl")
@@ -359,6 +354,39 @@ def test_many_lessons_and_debt(tmp_path):
         await env.tap(ADMIN, f"un:{d1}:1")
         assert len(env.db.agenda(env.db.by_tg(11), time.time())[0]) == 2
         assert "+99890" in text(await env.tap(ADMIN, "s:1"))
+    run(go())
+
+
+def test_register_choose_group_and_move(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await env.say(10, "salom")
+        assert "Hali guruh" not in text(await env.phone(10)) and "Hali guruh" in text(await env.say(10, "Aliyev Vali"))
+        for name in ("11-A", "11-B", "Adashgan"):
+            await env.tap(ADMIN, "gnew")
+            await env.say(ADMIN, name)
+        await env.tap(ADMIN, "gn:2")
+        assert "11-V" in text(await env.say(ADMIN, "11-V"))
+        await env.tap(ADMIN, "gd:3")
+        assert [x["name"] for x in env.db.groups()] == ["11-A", "11-V"]
+        out = await env.say(10, "/start")
+        assert [r[0].text for r in out[-1].reply_markup.inline_keyboard] == ["11-A", "11-V"]
+        assert "11-A" in text(await env.tap(10, "gr:1")) and env.db.by_tg(10)["group_id"] == 1
+        await env.tap(10, "gr:2")
+        assert "faqat ustoz" in text(await env.say(10, f"/start {env.db.group(2)['code']}")) and env.db.by_tg(10)["group_id"] == 1
+        # test faqat tanlangan guruhga
+        await env.say(ADMIN, data=TEST)
+        assert "qaysi guruhga" in text(await env.say(ADMIN, "⏰ Muddat va natijalar"))
+        out = await env.tap(ADMIN, "d:1:2:1")
+        assert not text(out, 10)
+        assert "ochiq emas" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob")))
+        await env.tap(ADMIN, "gd:1")
+        assert len(env.db.groups()) == 2        # o‘quvchisi bor guruh o‘chmaydi
+        # ustoz o‘tkazgach, yangi guruh testi ko‘rinadi
+        assert "11-V" in str(await env.tap(ADMIN, "sm:1"))
+        out = await env.tap(ADMIN, "sg:1:2")
+        assert "o‘tkazdi" in text(out, 10) and buttons(out, 10) == ["✍️ 1-dars <testi>"]
+        assert "Guruhi: 11-V" in text(await env.tap(ADMIN, "s:1"))
     run(go())
 
 

@@ -19,14 +19,15 @@ r = Router()
 r.message.filter(F.chat.type == "private")
 
 
-# Ro‘yxatdan o‘tish: havola → telefon raqam → ism. Holat bazada turadi: bot qayta yonsa ham yo‘qolmaydi.
+# Ro‘yxatdan o‘tish: telefon raqam → ism-familiya → guruh. Havola bilan kirilsa, guruh havoladan olinadi.
+# Holat bazada turadi: bot qayta yonsa ham yo‘qolmaydi.
 def join(app, tg):
     v = app.db.get(f"join:{tg}")
-    return json.loads(v) if v else None
+    return json.loads(v) if v else {}
 
 
-def set_join(app, tg, code, phone=None):
-    app.db.put(f"join:{tg}", json.dumps({"code": code, "phone": phone}))
+def set_join(app, tg, **kw):
+    app.db.put(f"join:{tg}", json.dumps({**join(app, tg), **kw}, ensure_ascii=False))
 
 
 async def ask_phone(m):
@@ -39,26 +40,18 @@ async def ask_phone(m):
 async def start(m: Message, command: CommandObject, state: FSMContext, app: App):
     await state.clear()
     st = app.db.by_tg(m.from_user.id)
-    grp = app.db.one("SELECT * FROM groups WHERE code=?", command.args) if command.args else None
-    if grp and st and st["group_id"] != grp["id"]:
-        old = app.db.group(st["group_id"])
-        return await m.answer(f"Siz hozir «{e(old['name'])}» guruhidasiz. «{e(grp['name'])}» guruhiga o‘tasizmi?",
-                              reply_markup=ikb([("Ha, o‘taman", f"mv:{grp['code']}")]))
-    if grp and not st:
-        set_join(app, m.from_user.id, grp["code"], (join(app, m.from_user.id) or {}).get("phone"))
-        await m.answer(f"Assalomu alaykum! «{e(grp['name'])}» guruhi.")
-        return await next_step(m, m.from_user.id, app)
-    if command.args and not grp:
-        await m.answer("Bu havola eskirgan yoki noto‘g‘ri. Ustozdan yangi havola so‘rang.")
-    if not st and not grp and not command.args and join(app, m.from_user.id):
-        return await next_step(m, m.from_user.id, app)
+    grp = app.db.group_by_code(command.args)
     if st:
-        return await m.answer(app.pending_text(st), reply_markup=app.menu(m.from_user.id))
+        note = "Guruhni faqat ustoz o‘zgartiradi.\n\n" if grp and grp["id"] != st["group_id"] else ""
+        return await m.answer(note + app.pending_text(st), reply_markup=app.menu(m.from_user.id))
+    if grp or m.from_user.id not in app.cfg.admins:
+        await m.answer("Assalomu alaykum! Testlarni ishlash uchun bir marta ro‘yxatdan o‘ting.")
+        set_join(app, m.from_user.id, code=grp and grp["code"])
+        return await next_step(m, m.from_user.id, app)
     if m.from_user.id in app.cfg.admins:
         return await m.answer(
             admin_help(app),
             reply_markup=app.menu(m.from_user.id))
-    await m.answer("Assalomu alaykum! Testlarga qo‘shilish uchun ustoz bergan guruh havolasini oching.")
 
 
 def admin_help(app):
@@ -69,92 +62,65 @@ def admin_help(app):
         out.append("Testlar tayyor. Ular o‘quvchilarga siz ochganingizdan keyingina ko‘rinadi.")
     grps = app.db.groups()
     if len(grps) == 1:
-        out.append(f"O‘quvchilarga shu havolani yuboring:\n{app.link(grps[0])}")
+        out.append(f"O‘quvchilar shu havola orqali yoki botga start bosib ro‘yxatdan o‘tadi:\n{app.link(grps[0])}")
     out.append("Test ochish: <b>⏰ Muddat va natijalar</b> → dars → daraja → «Ertaga 23:59». "
                "Bir nechtasini birdan ochish uchun «☑️ Bir nechtasini tanlash»ni bosing.")
     return "\n\n".join(out)
 
 
 async def next_step(m, tg, app):
-    """Raqam yo‘q bo‘lsa raqam, keyin ro‘yxatdan ism tanlash yoki yozish."""
+    """Yetishmayotgan keyingi ma’lumotni so‘raydi; hammasi bo‘lsa, ro‘yxatga oladi."""
     j = join(app, tg)
-    grp = app.db.one("SELECT * FROM groups WHERE code=?", j["code"])
-    if not grp:
-        app.db.drop(f"join:{tg}")
-        return await m.answer("Bu havola eskirgan. Ustozdan yangi havola so‘rang.", reply_markup=ReplyKeyboardRemove())
-    if not j["phone"]:
+    if not j.get("phone"):
         return await ask_phone(m)
-    free = [s for s in app.db.students(grp["id"]) if not s["tg_id"]]
-    if not free:
-        return await ask_name(m)
-    await m.answer("Ro‘yxatdan o‘zingizni tanlang:", reply_markup=ikb(
-        *[[(s["name"], f"me:{s['id']}:{grp['code']}")] for s in free[:90]], [("Ro‘yxatda yo‘qman", f"new:{grp['code']}")]))
-
-
-async def ask_name(m):
-    await m.answer("Familiya va ismingizni yozing (masalan: Karimova Malika).")
+    if not j.get("name"):
+        return await m.answer("Familiya va ismingizni yozing (masalan: Karimova Malika).")
+    groups = app.db.groups()
+    grp = app.db.group_by_code(j.get("code")) or (groups[0] if len(groups) == 1 else None)
+    if not grp:
+        if not groups:
+            return await m.answer("Hali guruh ochilmagan. Ustoz guruh ochgach, /start ni bosing.")
+        return await m.answer("Guruhingizni tanlang:", reply_markup=ikb(*[[(x["name"], f"gr:{x['id']}")] for x in groups[:90]]))
+    # ustoz oldindan kiritgan ro‘yxatda shu ism bo‘lsa, o‘sha o‘quvchiga ulanadi
+    key = sorted(g.norm(j["name"]).split())
+    same = next((s for s in app.db.students(grp["id"]) if not s["tg_id"] and sorted(g.norm(s["name"]).split()) == key), None)
+    if same:
+        app.db.x("UPDATE students SET tg_id=?, phone=? WHERE id=?", tg, j["phone"], same["id"])
+    else:
+        app.db.add_student(grp["id"], j["name"], tg, phone=j["phone"])
+    await joined(m, app, tg)
 
 
 @r.message(F.contact)
 async def contact(m: Message, app: App):
-    uid, st, j = m.from_user.id, app.db.by_tg(m.from_user.id), join(app, m.from_user.id)
-    if not st and not j:
-        return await m.answer("Avval ustoz bergan guruh havolasini oching.")
+    uid, st = m.from_user.id, app.db.by_tg(m.from_user.id)
+    if uid in app.cfg.admins and not st and not join(app, uid):
+        return
     if m.contact.user_id != uid:
         return await m.answer("Bu boshqa odamning raqami. Pastdagi «📱» tugma orqali o‘z raqamingizni yuboring.")
     phone = "+" + m.contact.phone_number.lstrip("+")
     if st:
         app.db.x("UPDATE students SET phone=? WHERE id=?", phone, st["id"])
         return await m.answer("✅ Raqamingiz saqlandi.\n\n" + app.pending_text(st), reply_markup=app.menu(uid))
-    set_join(app, uid, j["code"], phone)
+    set_join(app, uid, phone=phone)
     await m.answer("✅ Raqam qabul qilindi.", reply_markup=app.menu(uid) if uid in app.cfg.admins else ReplyKeyboardRemove())
     await next_step(m, uid, app)
 
 
-async def ready(c, code, app):
-    """Eski tugma bosilsa ham raqamsiz ro‘yxatdan o‘tib bo‘lmaydi."""
-    j = join(app, c.from_user.id)
-    if j and j["phone"] and j["code"] == code:
-        return j
-    set_join(app, c.from_user.id, code, j and j["phone"])
-    if j and j["phone"]:
-        return join(app, c.from_user.id)
+@r.callback_query(F.data.startswith("gr:"))
+async def cb_group(c: CallbackQuery, app: App):
     await c.answer()
-    await ask_phone(c.message)
+    grp, j = app.db.group(int(c.data[3:])), join(app, c.from_user.id)
+    if not j or app.db.by_tg(c.from_user.id):
+        return
+    if grp and grp["active"]:
+        set_join(app, c.from_user.id, code=grp["code"])
+    await next_step(c.message, c.from_user.id, app)
 
 
-@r.callback_query(F.data.startswith("new:"))
-async def cb_new(c: CallbackQuery, app: App):
-    code = c.data[4:]
-    if app.db.by_tg(c.from_user.id) or not app.db.one("SELECT 1 FROM groups WHERE code=?", code):
-        return await c.answer()
-    if await ready(c, code, app):
-        await c.answer()
-        await ask_name(c.message)
-
-
-@r.callback_query(F.data.startswith("me:"))
-async def cb_me(c: CallbackQuery, app: App):
-    _, sid, code = c.data.split(":")
-    s, grp = app.db.student(int(sid)), app.db.one("SELECT * FROM groups WHERE code=?", code)
-    if app.db.by_tg(c.from_user.id):
-        return await c.answer("Siz allaqachon ro‘yxatdan o‘tgansiz.", show_alert=True)
-    if not s or not grp or s["group_id"] != grp["id"] or not s["active"] or s["tg_id"]:
-        return await c.answer("Bu ism band. Adashgan bo‘lsa, ustozga ayting.", show_alert=True)
-    j = await ready(c, code, app)
-    if j:
-        app.db.x("UPDATE students SET tg_id=?, phone=? WHERE id=?", c.from_user.id, j["phone"], s["id"])
-        await c.answer()
-        await joined(c.message, app, c.from_user.id)
-
-
-@r.callback_query(F.data.startswith("mv:"))
-async def cb_move(c: CallbackQuery, app: App):
-    await c.answer()
-    grp, st = app.db.one("SELECT * FROM groups WHERE code=?", c.data[3:]), app.db.by_tg(c.from_user.id)
-    if grp and st:
-        app.db.x("UPDATE students SET group_id=?, joined=? WHERE id=?", grp["id"], time.time(), st["id"])
-        await joined(c.message, app, c.from_user.id)
+@r.callback_query(F.data.startswith(("new:", "me:", "mv:")))
+async def cb_old(c: CallbackQuery):
+    await c.answer("Bu tugma eskirgan. /start ni bosing.", show_alert=True)
 
 
 async def joined(m, app, tg):
@@ -243,7 +209,7 @@ async def submit(m: Message, d, app: App):
     if uid in app.cfg.admins and test and not item:
         return await preview(m, test, d, app)
     if not st:
-        return await m.answer("Avval ustoz bergan guruh havolasi orqali ro‘yxatdan o‘ting.")
+        return await m.answer("Avval ro‘yxatdan o‘ting: /start ni bosing.")
 
     async def refuse(text):
         await m.answer(text, reply_markup=app.menu(uid))
@@ -294,18 +260,15 @@ async def submit(m: Message, d, app: App):
 @r.message(StateFilter(None), F.text, ~F.text.startswith("/"))
 async def join_name(m: Message, app: App):
     uid, j = m.from_user.id, join(app, m.from_user.id)
-    if not j or app.db.by_tg(uid):
+    admin = uid in app.cfg.admins
+    if app.db.by_tg(uid) or (admin and not j):
         raise SkipHandler
-    if uid in app.cfg.admins and m.text in (B_TESTS, B_GROUPS, "📝 Testlar"):
+    if admin and m.text in (B_TESTS, B_GROUPS, "📝 Testlar"):
         app.db.drop(f"join:{uid}")
         raise SkipHandler       # ustoz menyuni bosdi: ism emas
-    if not j["phone"]:
-        return await ask_phone(m)
-    name = " ".join(m.text.split())
-    if name in (B_TESTS, B_GROUPS, B_STATS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
-        return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
-    grp = app.db.one("SELECT * FROM groups WHERE code=?", j["code"])
-    if not grp:
-        return await next_step(m, uid, app)
-    app.db.add_student(grp["id"], name, uid, phone=j["phone"])
-    await joined(m, app, uid)
+    if j.get("phone") and not j.get("name"):
+        name = " ".join(m.text.split())
+        if name in (B_TESTS, B_GROUPS, B_STATS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
+            return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
+        set_join(app, uid, name=name)
+    await next_step(m, uid, app)

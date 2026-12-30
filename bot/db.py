@@ -8,7 +8,8 @@ from . import grading as g
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE);
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
+  active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES groups(id),
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
@@ -45,7 +46,7 @@ class DB:
         self.c.execute("PRAGMA synchronous=NORMAL")
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
-        for table, col, kind in (("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
+        for table, col, kind in (("groups", "active", "INTEGER NOT NULL DEFAULT 1"), ("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
                                  ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
                                  ("subs", "first_at", "REAL")):
@@ -86,7 +87,18 @@ class DB:
         return self.one("SELECT * FROM groups WHERE id=?", gid)
 
     def groups(self):
-        return self.all("SELECT * FROM groups ORDER BY id")
+        return self.all("SELECT * FROM groups WHERE active=1 ORDER BY id")
+
+    def group_by_code(self, code):
+        return self.one("SELECT * FROM groups WHERE code=? AND active=1", code) if code else None
+
+    def move(self, sid, gid):
+        """Boshqa guruhga o‘tkazadi: eski guruh testlari ko‘rinmaydi, yangisining tugagan testlari qarz bo‘lmaydi."""
+        self.x("UPDATE students SET group_id=?, joined=? WHERE id=?", gid, time.time(), sid)
+
+    def hide_group(self, gid):
+        self.x("DELETE FROM opens WHERE group_id=?", gid)
+        self.x("UPDATE groups SET active=0 WHERE id=?", gid)
 
     def students(self, gid):
         rows = self.all("SELECT * FROM students WHERE group_id=? AND active=1", gid)
