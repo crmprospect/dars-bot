@@ -21,7 +21,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 ## Qoidalar
 - O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 90% olinmaguncha aytilmaydi.
 - Natija 90% dan past bo‘lsa (`PASS`, `bot/grading.py`), test qayta ishlanadi, muddat tugagan bo‘lsa ham titul ochiq turadi. Eng yaxshi natija hisobga olinadi.
-- 90% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
+- 90% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. «N-savol» testlari alohida qator, o‘z ichida shu qoida ishlaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
 - To‘g‘ri javoblar test hamma guruhda yakunlangan va hech kimda qayta ishlash qolmagandagina ko‘rsatiladi.
 - Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. Ustoz ochayotganda darajani tanlaydi, o‘quvchi faqat ochilganini ko‘radi. Ikkalasi ochilsa, avval 1-daraja, keyin 2-daraja ishlanadi; «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘shasi chiqadi.
 - Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.

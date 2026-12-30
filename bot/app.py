@@ -76,7 +76,7 @@ class App:
             "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION})
 
     def menu(self, tg_id, lesson=None):
-        rows, retry = [], False
+        rows, retry = [], ()
         st = self.db.by_tg(tg_id)
         admin = tg_id in self.cfg.admins
         if admin:       # ustoz istalgan titulni ochib ko‘ra oladi
@@ -85,13 +85,13 @@ class App:
             tests = self.db.levels(lesson) if lesson else \
                 [t for x in ([x for x in ls if x[0]["id"] in live] or ls[-1:])[:5] for t in x]
         elif st:
-            items, debt = self.db.agenda(st, time.time())
-            tests, retry = [self.db.test(o["test_id"]) for o in items[:20]], debt and debt["pct"] is not None
+            items = self.db.agenda(st, time.time())[0][:20]
+            tests, retry = [self.db.test(o["test_id"]) for o in items], {o["test_id"] for o in items if o["pct"] is not None}
         else:
             tests = []
         prev = None
         for t in tests:     # bir darsning darajalari bir qatorda
-            b = KeyboardButton(text=g.button(t, retry and t["id"] == debt["test_id"]), web_app=WebAppInfo(url=self.test_url(t, st)))
+            b = KeyboardButton(text=g.button(t, t["id"] in retry), web_app=WebAppInfo(url=self.test_url(t, st)))
             if t["level"] and prev == t["title"]:
                 rows[-1].append(b)
             else:
@@ -116,7 +116,7 @@ class App:
                 sorted(out.items(), key=lambda i: g.order(i[0][0]), reverse=True)]
 
     def pending_text(self, st):
-        items, debt = self.db.agenda(st, time.time())
+        items, debts = self.db.agenda(st, time.time())
         if not items:
             return "Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."
         lines = []
@@ -129,8 +129,8 @@ class App:
                 s = f"{self.fmt(o['due'])} gacha" if o["due"] else "muddat hali qo‘yilmagan"
             lines.append(f"• <b>{e(g.name(o))}</b>: {s}")
         out = "Testlaringiz:\n" + "\n".join(lines)
-        if debt:
-            out += f"\n\n🔒 «{e(g.name(debt))}»dan kamida {g.PASS}% olmaguningizcha keyingi testlar ochilmaydi."
+        for d in debts:
+            out += f"\n\n🔒 «{e(g.name(d))}»dan kamida {g.PASS}% olmaguningizcha keyingi testlar ochilmaydi."
         out += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
         return out
 
@@ -150,21 +150,23 @@ class App:
         for s in self.db.students(gid):
             if not s["tg_id"]:
                 continue
-            items, debt = self.db.agenda(s, time.time())
-            can, lines, locked = {o["test_id"] for o in items}, [], False
+            items, debts = self.db.agenda(s, time.time())
+            can, lines, locked = {o["test_id"] for o in items}, [], set()
             for tid in tids:
                 t, o = self.db.test(tid), self.db.open_(tid, gid)
                 if not t or not o or not self.db.applies(t, s) or self.db.passed(t, s["id"]):
                     continue
                 lock = tid not in can
-                locked |= lock
+                if lock:
+                    locked.add(g.series(t["title"]))
                 lines.append(f"{'🔒' if lock else '📝'} <b>{e(g.name(t))}</b>: "
                              + (f"<b>{self.fmt(o['due'])}</b> gacha" if o["due"] else "muddat hali qo‘yilmagan"))
             if not lines:
                 continue
             text = "Test ochildi:\n" + "\n".join(lines)
-            if locked and debt:
-                text += f"\n\n🔒 belgisi borlari siz uchun yopiq: avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling."
+            need = [f"«{e(g.name(d))}»" for d in debts if g.series(d["title"]) in locked]
+            if need:
+                text += f"\n\n🔒 belgisi borlari siz uchun yopiq: avval {', '.join(need)}dan kamida {g.PASS}% oling."
             if any(x[0] != "🔒" for x in lines):
                 text += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
             await self.send(s["tg_id"], text, reply_markup=self.menu(s["tg_id"]))
@@ -218,13 +220,11 @@ class App:
 
     def diagnosis(self, test, topics, prev=()):
         """Mavzular bo‘yicha bilim tahlili; prev — oldingi urinish foizlari. Xato savol raqamlari aytilmaydi."""
-        rng, old = {}, {n: p for n, p in prev}
-        for lo, hi, nm in test["topics"]:
-            rng.setdefault(nm, []).append(f"{lo}–{hi}" if hi > lo else str(lo))
+        rng, old = g.ranges(test), {n: p for n, p in prev}
         out = []
         for head, lo, hi in (("🔴 <b>Qayta o‘rganing</b>", 0, g.WEAK), ("🟡 <b>Mustahkamlang</b>", g.WEAK, g.PASS),
                              ("🟢 <b>Yaxshi bilasiz</b>", g.PASS, 101)):
-            rows = [f"• {e(n)} ({', '.join(rng.get(n, ['?']))}-savollar): <b>{p}%</b>"
+            rows = [f"• {e(n)} ({rng.get(n, '?')}): <b>{p}%</b>"
                     + (f" (oldin {old[n]}%)" if n in old and old[n] != p else "")
                     for n, p in sorted(topics, key=lambda t: t[1]) if lo <= p < hi]
             if rows:

@@ -245,10 +245,10 @@ def pick_view(app, uid, gid):
         rows.append((f"{'✅' if tid in p['ids'] else '⬜️'} {x[0]['title'].removesuffix(' testi')}", f"x:{gid}:{tid}"))
     sel = p["ids"] = p["ids"] & set(ids)
     due = [[("Bugun 23:59", f"xd:{gid}:0"), ("Ertaga 23:59", f"xd:{gid}:1"), ("Indinga 23:59", f"xd:{gid}:2")],
-           [("📅 Boshqa sana", f"xc:{gid}"), ("Muddatsiz ochish", f"xd:{gid}:-1")]] if sel and p["level"] else []
+           [("📅 Boshqa sana", f"xc:{gid}"), ("Muddatsiz ochish", f"xd:{gid}:-1")]] if sel and (p["level"] or not any(app.db.test(i)["level"] for i in sel)) else []
     lv = f"{p['level']}-daraja" if p["level"] else "tanlanmagan"
-    return (f"👥 <b>{e(app.db.group(gid)['name'])}</b>\n1) Darajani tanlang. 2) Darslarni belgilang. 3) Muddatni bosing.\n"
-            f"Daraja: <b>{lv}</b>. Belgilandi: <b>{len(sel)}</b> ta dars",
+    return (f"👥 <b>{e(app.db.group(gid)['name'])}</b>\n1) Darajani tanlang (faqat darslar uchun). 2) Darslarni belgilang. 3) Muddatni bosing.\n"
+            f"Daraja: <b>{lv}</b>. Belgilandi: <b>{len(sel)}</b> ta test",
             ikb([(f"{'🔘' if p['level'] == n else '⚪️'} {n}-daraja", f"xl:{gid}:{n}") for n in (1, 2)],
                 *[rows[i:i + 2] for i in range(0, len(rows), 2)],
                 [("Hammasini belgilash" if len(sel) < len(ids) else "Belgilarni olish", f"xa:{gid}")], *due, [("⬅️ Orqaga", f"tg:{gid}")]))
@@ -257,7 +257,8 @@ def pick_view(app, uid, gid):
 def picked_tests(app, uid, gid):
     """Belgilangan darslarning tanlangan darajadagi testlari (darajasiz testning o‘zi)."""
     p = app.picked.get((uid, gid))
-    return [t["id"] for i in p["ids"] for t in app.db.levels(i) if t["level"] in (0, p["level"])] if p and p["level"] else []
+    tests = [t for i in p["ids"] for t in app.db.levels(i)] if p else []
+    return [] if any(t["level"] for t in tests) and not p["level"] else [t["id"] for t in tests if t["level"] in (0, p["level"])]
 
 
 def test_view(app, tid):
@@ -272,7 +273,7 @@ def test_view(app, tid):
         kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("w", "yozma")) if n[k]]
         text += (f"\n<b>{x['level']}-daraja</b>\n" if x["level"] else "") + f"Savollar: {g.total(x['types'])} ({', '.join(kinds)})\n"
         if x["topics"]:
-            text += "\n".join(f"• {a}–{b}: {e(nm)}" for a, b, nm in x["topics"]) + "\n"
+            text += "\n".join(f"• {e(nm)}: {r}" for nm, r in g.ranges(x).items()) + "\n"
         else:
             text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
     rows = []

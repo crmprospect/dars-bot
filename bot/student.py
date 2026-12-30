@@ -204,7 +204,7 @@ async def submit(m: Message, d, app: App):
     except (TypeError, ValueError):
         test = None
     at = m.date.timestamp()     # xabar Telegramga yetib kelgan vaqt: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
-    items, debt = app.db.agenda(st, min(at, time.time())) if st else ([], None)
+    items, debts = app.db.agenda(st, min(at, time.time())) if st else ([], [])
     item = next((o for o in items if test and o["test_id"] == test["id"]), None)
     if uid in app.cfg.admins and test and not item:
         return await preview(m, test, d, app)
@@ -219,7 +219,8 @@ async def submit(m: Message, d, app: App):
             return await refuse(f"Siz bu testdan {g.PASS}% dan yuqori olgansiz, qayta topshirish shart emas.")
         if test and not app.db.open_(test["id"], st["group_id"]):
             return await refuse("Bu test sizning guruhingiz uchun ochiq emas.")
-        if test and debt and debt["test_id"] != test["id"]:
+        debt = next((d for d in debts if test and g.series(d["title"]) == g.series(test["title"]) and d["test_id"] != test["id"]), None)
+        if debt:
             return await refuse(f"🔒 Avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling, keyin bu test ochiladi.")
         return await refuse("Bu titul sizga mos emas. Pastdagi tugmani bosing.")
     try:

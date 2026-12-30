@@ -190,14 +190,15 @@ class DB:
         return [a["pct"] for a in self.attempts(tid, sid)]
 
     def agenda(self, st, now):
-        """(o‘quvchi hozir ishlay oladigan testlar, qarz). Testlar dars va daraja tartibida ko‘riladi: 90% olinmagan
-        yoki muddatida topshirilmagan birinchi test qarz bo‘ladi, undan keyingilari shu o‘quvchiga ochilmaydi."""
+        """(o‘quvchi hozir ishlay oladigan testlar, qarzlar). Testlar dars va daraja tartibida ko‘riladi: 90% olinmagan
+        yoki muddatida topshirilmagan birinchi test qarz bo‘ladi, o‘sha qatordagi (darslar yoki savollar)
+        keyingi testlar shu o‘quvchiga ochilmaydi."""
         rows = self.all("SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id WHERE o.group_id=?",
                         st["group_id"])
-        out = []
+        out, debts = [], {}
         for o in sorted(rows, key=lambda o: (g.order(o["title"]), o["level"], o["test_id"])):
-            t = self.test(o["test_id"])
-            if not self.applies(t, st):
+            t, ser = self.test(o["test_id"]), g.series(o["title"])
+            if ser in debts or not self.applies(t, st):
                 continue
             best = self.best(t, st["id"])
             if best and best[1] >= g.PASS:
@@ -208,8 +209,8 @@ class DB:
                 continue                # o‘quvchi qo‘shilishidan oldin tugagan test
             out.append({**dict(o), "over": over, "pct": best[1] if best else None})
             if best or over:
-                return out, out[-1]
-        return out, None
+                debts[ser] = out[-1]
+        return out, list(debts.values())
 
     # ---- javoblar
     def sub(self, tid, sid):

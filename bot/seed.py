@@ -34,7 +34,7 @@ def set_key(app, key: str) -> bool:
 
 def short(names) -> str:
     """Har darsning darajalari takrorlanmasin."""
-    return ", ".join(dict.fromkeys(n.split(" testi,")[0] for n in names))
+    return ", ".join(dict.fromkeys(n.split(" testi")[0] for n in names))
 
 
 def load(app) -> list[str]:

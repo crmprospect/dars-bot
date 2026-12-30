@@ -99,9 +99,23 @@ def path(history) -> str:
 
 
 def order(title) -> tuple:
-    """«2-dars» «10-dars»dan oldin turadi."""
-    m = re.match(r"\s*(\d+)", title)
-    return (int(m[1]) if m else 10**6, title)
+    """Avval darslar, keyin savollar; «2-dars» «10-dars»dan oldin turadi."""
+    m = re.match(r"\s*(\d+)\s*-\s*(\w+)", title)
+    return (0 if m[2] == "dars" else 1, m[2], int(m[1]), title) if m else (2, "", 0, title)
+
+
+def series(title) -> tuple:
+    """«N-dars» va «N-savol» testlari alohida qator: biridagi qarz ikkinchisini yopmaydi."""
+    return order(title)[:2]
+
+
+def ranges(test) -> dict:
+    """{mavzu: "1–5, 9-savollar"}; savollari sochilgan mavzuda faqat soni: "28 ta savol"."""
+    out, n = {}, {}
+    for lo, hi, nm in test["topics"]:
+        out.setdefault(nm, []).append(f"{lo}–{hi}" if hi > lo else str(lo))
+        n[nm] = n.get(nm, 0) + hi - lo + 1
+    return {k: ", ".join(v) + "-savollar" if len(v) < 5 else f"{n[k]} ta savol" for k, v in out.items()}
 
 
 def pack_types(types) -> str:

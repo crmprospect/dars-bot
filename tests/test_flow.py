@@ -328,7 +328,6 @@ def test_many_lessons_and_debt(tmp_path):
         assert [r[0].text.split(":")[0] for r in out[-1].reply_markup.inline_keyboard[1:4]] == ["▫️ 1-dars", "▫️ 2-dars", "▫️ 10-dars"]
         # uchtasi birdan, faqat 1-guruhga ochiladi; har o‘quvchiga bitta xabar
         await env.tap(ADMIN, "ms:1")
-        await env.tap(ADMIN, "xl:1:2")
         assert "avval" in str(await env.tap(ADMIN, "xd:1:1")).lower()
         for d in (d1, d2):
             await env.tap(ADMIN, f"x:1:{d}")
@@ -349,7 +348,21 @@ def test_many_lessons_and_debt(tmp_path):
         # topshirmagan o‘quvchi: muddatdan keyin shu test majburiy, keyingilari yopiq
         await env.tap(ADMIN, f"end:{d1}:1")
         items, debt = env.db.agenda(env.db.by_tg(11), time.time())
-        assert [o["test_id"] for o in items] == [d1] and debt["over"]
+        assert [o["test_id"] for o in items] == [d1] and debt[0]["over"]
+        # «N-savol» testlari alohida qator: darsdagi qarz ularni yopmaydi, o‘z ichida esa navbat bor
+        for n in (2, 1):
+            await env.say(ADMIN, data={**TEST, "title": f"{n}-savol testi"})
+        s1, s2 = (next(t["id"] for t in env.db.tests() if t["title"] == f"{n}-savol testi") for n in (1, 2))
+        await env.tap(ADMIN, "ms:1")
+        await env.tap(ADMIN, f"x:1:{s1}")
+        await env.tap(ADMIN, f"x:1:{s2}")
+        out = await env.tap(ADMIN, "xd:1:1")        # darajasiz testga daraja so‘ralmaydi
+        assert buttons(out, 11) == ["✍️ 1-dars testi", "✍️ 1-savol testi", "✍️ 2-savol testi"]
+        out = await env.say(11, data=ans(*bad, t=s1))
+        assert buttons(out, 11) == ["✍️ 1-dars testi", "🔁 Qayta: 1-savol testi"]
+        assert "Avval «1-savol testi»" in text(await env.say(11, data=ans(*good, t=s2)))
+        for s in (s1, s2):
+            await env.tap(ADMIN, f"un:{s}:1")
         # adashib ochilgan test qaytarib olinsa, qarz ham yo‘qoladi
         await env.tap(ADMIN, f"un:{d1}:1")
         assert len(env.db.agenda(env.db.by_tg(11), time.time())[0]) == 2
@@ -404,9 +417,9 @@ def test_old_database_migrates(tmp_path):
     db = DB(tmp_path / "o.db")
     db.set_open(1, 1, None)
     items, debt = db.agenda(db.by_tg(5), time.time())
-    assert debt["pct"] == 0 and db.sub(1, 1)["tries"] == 1
+    assert debt[0]["pct"] == 0 and db.sub(1, 1)["tries"] == 1
     db.add_sub(db.test(1), 1, ["A"], 2)
-    assert db.agenda(db.by_tg(5), time.time()) == ([], None) and db.sub(1, 1)["tries"] == 2
+    assert db.agenda(db.by_tg(5), time.time()) == ([], []) and db.sub(1, 1)["tries"] == 2
 
 
 def test_shipped_files_are_encrypted():
