@@ -36,12 +36,14 @@
 <button class="go" id="send">Saqlash</button></div></div>
 <script>
 const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id);
-const L = {4: "ABCD", 6: "ABCDEF"}, NAMES = {4: "A–D yopiq", 6: "A–F moslashtirish", w: "Yozma javob"}, KEY = "ustoz:qoralama";
+const L = {4: "ABCD", 6: "ABCDEF"}, NAMES = {4: "A–D yopiq", 6: "A–F moslashtirish", w: "Yozma javob", p: "Yozma, a va b qismli"}, KEY = "ustoz:qoralama";
 let s = null;
 try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 if (!s || !Array.isArray(s.secs)) s = {title: "", secs: [["4", 30]], keys: [], tops: []};
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const types = () => s.secs.flatMap(([t, n]) => Array(n).fill(t)).slice(0, 100);
+const types = () => s.secs.flatMap(([t, n]) => Array(n * (t === "p" ? 2 : 1)).fill(t)).slice(0, 200);
+const labels = () => { let n = 0, h = false; return types().map(t => { h = t === "p" && !h; if (t !== "p" || h) n++; return t === "p" ? n + (h ? "a" : "b") : `${n}`; }); };
+const wr = t => t === "w" || t === "p";
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
   const n = types().length;
@@ -51,8 +53,8 @@ function secs() {
   $("secs").replaceChildren(...s.secs.map((sec, i) => {
     const sel = el("select", {onchange() { sec[0] = this.value; keys(); }}, ...Object.entries(NAMES).map(([v, t]) => el("option", {value: v, textContent: t})));
     sel.value = sec[0]; sel.setAttribute("aria-label", "Savol turi");
-    const num = el("input", {className: "num", type: "number", min: 1, max: 100, inputMode: "numeric", value: sec[1],
-      oninput() { sec[1] = Math.max(0, Math.min(100, parseInt(this.value) || 0)); keys(); }});
+    const num = el("input", {className: "num", type: "number", min: 1, max: 200, inputMode: "numeric", value: sec[1],
+      oninput() { sec[1] = Math.max(0, Math.min(200, parseInt(this.value) || 0)); keys(); }});
     num.setAttribute("aria-label", "Savollar soni");
     const x = el("button", {className: "x", textContent: "×", onclick() { s.secs.splice(i, 1); secs(); }});
     x.setAttribute("aria-label", "Olib tashlash");
@@ -61,12 +63,13 @@ function secs() {
   keys();
 }
 function keys() {
+  const lab = labels();
   $("qs").replaceChildren(...types().map((t, i) => {
-    const q = el("div", {className: "q"}, el("span", {className: "n", textContent: i + 1}));
+    const q = el("div", {className: "q"}, el("span", {className: "n", textContent: lab[i]}));
     let k = s.keys[i] || "";
-    if (t === "w") {
-      const inp = el("input", {value: k, maxLength: 200, placeholder: "To‘g‘ri javob", autocomplete: "off", oninput() { s.keys[i] = this.value; q.classList.remove("miss"); save(); }});
-      inp.setAttribute("aria-label", `${i + 1}-savol kaliti`);
+    if (wr(t)) {
+      const inp = el("input", {value: k, maxLength: 300, placeholder: "To‘g‘ri javob", autocomplete: "off", oninput() { s.keys[i] = this.value; q.classList.remove("miss"); save(); }});
+      inp.setAttribute("aria-label", `${lab[i]}-savol kaliti`);
       q.append(inp);
     } else {
       if (k && !(k.length === 1 && L[t].includes(k))) s.keys[i] = k = "";
@@ -75,7 +78,7 @@ function keys() {
         const b = el("button", {className: "b", type: "button", onclick() {
           s.keys[i] = c; [...bs.children].forEach(x => x.setAttribute("aria-pressed", x.textContent === c)); q.classList.remove("miss"); save();
         }}, el("i", {textContent: c}));
-        b.setAttribute("aria-pressed", k === c); b.setAttribute("aria-label", `${i + 1}-savol ${c}`); bs.append(b);
+        b.setAttribute("aria-pressed", k === c); b.setAttribute("aria-label", `${lab[i]}-savol ${c}`); bs.append(b);
       }
       q.append(bs);
     }
@@ -99,12 +102,12 @@ $("title").value = s.title; $("title").oninput = e => { s.title = e.target.value
 $("level").value = s.level || 0; $("level").onchange = e => { s.level = +e.target.value; save(); };
 $("addsec").onclick = () => { s.secs.push(["4", 5]); secs(); };
 $("ms").onclick = () => { s.secs = [["4", 32], ["6", 3], ["w", 9]]; secs(); };
-$("addtop").onclick = () => { const last = s.tops.at(-1), from = last ? last[1] + 1 : 1; s.tops.push([from, Math.min(from + 4, types().length), ""]); tops(); $("tops").lastChild.children[2].focus(); };
+$("addtop").onclick = () => { const last = s.tops.at(-1), from = last ? last[1] + 1 : 1; s.tops.push([from, Math.min(from + 4, +labels().at(-1).replace(/\D/, "")), ""]); tops(); $("tops").lastChild.children[2].focus(); };
 $("fill").onclick = () => {
   const v = $("paste").value.toUpperCase(), ty = types(); let n = 0;
-  const put = (i, c) => { if (ty[i] && ty[i] !== "w" && L[ty[i]].includes(c)) { s.keys[i] = c; n++; } };
-  if (/\d/.test(v)) for (const m of v.matchAll(/(\d+)\s*[-–.):]?\s*([A-F])(?![A-Z])/g)) put(+m[1] - 1, m[2]);
-  else { const free = ty.map((t, i) => t === "w" ? -1 : i).filter(i => i >= 0); [...v.replace(/[^A-F]/g, "")].forEach((c, j) => put(free[j], c)); }
+  const lab = labels(), put = (i, c) => { if (ty[i] && !wr(ty[i]) && L[ty[i]].includes(c)) { s.keys[i] = c; n++; } };
+  if (/\d/.test(v)) for (const m of v.matchAll(/(\d+)\s*[-–.):]?\s*([A-F])(?![A-Z])/g)) put(lab.indexOf(m[1]), m[2]);
+  else { const free = ty.map((t, i) => wr(t) ? -1 : i).filter(i => i >= 0); [...v.replace(/[^A-F]/g, "")].forEach((c, j) => put(free[j], c)); }
   $("filled").textContent = `${n} ta kalit tushirildi. Titulda tekshirib chiqing.`;
   keys();
 };
@@ -112,11 +115,11 @@ $("send").onclick = () => {
   const ty = types(), fail = m => { $("err").textContent = m; $("err").scrollIntoView({block: "center"}); };
   if (!s.title.trim()) return fail("Test nomini yozing.");
   if (!ty.length) return fail("Kamida bitta savol bo‘lsin.");
-  if (s.secs.reduce((n, x) => n + x[1], 0) > 100) return fail("Bitta testda ko‘pi bilan 100 ta savol bo‘ladi.");
-  const miss = ty.map((_, i) => (s.keys[i] || "").trim() ? 0 : i + 1).filter(Boolean);
-  document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", miss.includes(i + 1)));
+  if (s.secs.reduce((n, x) => n + x[1] * (x[0] === "p" ? 2 : 1), 0) > 200) return fail("Bitta testda ko‘pi bilan 200 ta savol bo‘ladi.");
+  const lab = labels(), bad = ty.map((_, i) => !(s.keys[i] || "").trim()), miss = lab.filter((_, i) => bad[i]);
+  document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", bad[i]));
   if (miss.length) return fail(`Kaliti kiritilmagan savollar: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? "…" : ""}`);
-  for (const [a, b, n] of s.tops) if (!n.trim() || a < 1 || b < a || b > ty.length) return fail(`Mavzu oralig‘ini tekshiring: ${a}–${b} ${n}`);
+  for (const [a, b, n] of s.tops) if (!n.trim() || a < 1 || b < a || b > parseInt(lab.at(-1))) return fail(`Mavzu oralig‘ini tekshiring: ${a}–${b} ${n}`);
   const data = JSON.stringify({k: "test", title: s.title, level: s.level || 0, types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
   if (new TextEncoder().encode(data).length > 4096) return fail("Ma’lumot juda uzun. Yozma javoblar yoki mavzu nomlarini qisqartiring.");
   if (!tg || !tg.platform || tg.platform === "unknown") return fail("Sahifani Telegramdagi bot tugmasi orqali oching.");

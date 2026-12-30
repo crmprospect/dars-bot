@@ -14,7 +14,7 @@ PER_PAGE = 20
 @dataclass
 class Row:
     name: str
-    score: int
+    score: float
     pct: int
     weak: list
     wrong: list
@@ -46,7 +46,8 @@ def build(db, tests, gid) -> list[Report]:
 
 
 def _build(db, test, gid, students) -> Report:
-    n = len(test["types"])
+    types = test["types"]
+    n, lab = g.total(types), g.labels(types)
     r = Report(g.name(test), db.group(gid)["name"], n, has_topics=bool(test["topics"]))
     all_marks = []
     for s in students:
@@ -55,19 +56,18 @@ def _build(db, test, gid, students) -> Report:
             continue
         m = g.marks(test, sub["answers"])
         all_marks.append(m)
-        r.rows.append(Row(s["name"], sum(m), g.pct(sum(m), n), g.weak(g.by_topic(test, m)),
-                          [i for i, ok in enumerate(m, 1) if not ok]))
+        r.rows.append(Row(s["name"], g.score(types, m), g.pct(g.score(types, m), n), g.weak(g.by_topic(test, m)),
+                          [i for i, ok in zip(lab, m) if not ok]))
     r.rows.sort(key=lambda x: (-x.score, x.name.lower()))
     if all_marks:
         cnt = [sum(c) for c in zip(*all_marks)]
         k = len(all_marks)
         agg = {}
-        for lo, hi, name in test["topics"]:
-            a = agg.setdefault(name, [0, 0])
-            a[0] += sum(cnt[lo - 1:hi])
-            a[1] += (hi - lo + 1) * k
-        r.topics = sorted(((t, g.pct(a, b)) for t, (a, b) in agg.items()), key=lambda t: t[1])
-        r.hard = sorted(((i, g.pct(c, k)) for i, c in enumerate(cnt, 1) if g.pct(c, k) < 50),
+        for m in all_marks:
+            for t, p in g.by_topic(test, m):
+                agg.setdefault(t, []).append(p)
+        r.topics = sorted(((t, round(sum(p) / k)) for t, p in agg.items()), key=lambda t: t[1])
+        r.hard = sorted(((i, g.pct(c, k)) for i, c in zip(lab, cnt) if g.pct(c, k) < 50),
                         key=lambda t: t[1])[:7]
     return r
 
@@ -86,7 +86,7 @@ def text(r: Report) -> str:
     out = [f"📊 <b>{e(r.title)}</b>, {e(r.group)}",
            f"Topshirdi: <b>{len(r.rows)}/{len(r.rows) + len(r.missing)}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>", ""]
     for i, row in enumerate(r.rows, 1):
-        out.append(f"{i}. <b>{e(row.name)}</b>: {row.score}/{r.total} ({row.pct}%)\n    {e(flaw(row, r))}")
+        out.append(f"{i}. <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%)\n    {e(flaw(row, r))}")
     if r.missing:
         out += ["", f"❌ <b>Yubormaganlar ({len(r.missing)}):</b>"] + [f"• {e(n)}" for n in r.missing]
     low = [t for t in r.topics if t[1] < g.WEAK]
@@ -170,7 +170,7 @@ def _page(r, rows, idx, count) -> bytes:
         y += 16
         d.text((PAD, y), str(i), font=_f(28), fill=GREY)
         d.text((PAD + 64, y), _wrap(d, row.name, _f(30, True), 640, 1)[0], font=_f(30, True), fill=INK)
-        d.text((W - PAD - 130, y), f"{row.score}/{r.total}", font=_f(28), fill=INK, anchor="ra")
+        d.text((W - PAD - 130, y), f"{g.num(row.score)}/{r.total}", font=_f(28), fill=INK, anchor="ra")
         d.text((W - PAD, y), f"{row.pct}%", font=_f(30, True), fill=_color(row.pct), anchor="ra")
         y += 42
         for line in _wrap(d, flaw(row, r), _f(24), W - 2 * PAD - 64, 3):

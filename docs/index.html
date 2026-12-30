@@ -27,7 +27,9 @@
 <script>
 const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id);
 const p = new URLSearchParams(location.search), L = {4: "ABCD", 6: "ABCDEF"};
-const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 100)).fill(t); });
+const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 200) * (t === "p" ? 2 : 1)).fill(t); });
+let qn = 0, half = false;   // "p": a va b qismli yozma savol
+const labels = types.map(t => { half = t === "p" && !half; if (t !== "p" || half) qn++; return t === "p" ? qn + (half ? "a" : "b") : `${qn}`; });
 const store = `titul:${p.get("t")}:${p.get("u")}`;
 let a = [];
 try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
@@ -42,16 +44,16 @@ function save() {
 }
 types.forEach((t, i) => {
   const q = document.createElement("div"), n = document.createElement("span");
-  q.className = "q"; n.className = "n"; n.textContent = i + 1; q.append(n);
-  if (t === "w") {
+  q.className = "q"; n.className = "n"; n.textContent = labels[i]; q.append(n);
+  if (t === "w" || t === "p") {
     const inp = document.createElement("input");
     inp.maxLength = 100; inp.value = a[i]; inp.placeholder = "Javobni yozing"; inp.autocomplete = "off";
-    inp.autocapitalize = "off"; inp.spellcheck = false; inp.setAttribute("aria-label", `${i + 1}-savol javobi`);
+    inp.autocapitalize = "off"; inp.spellcheck = false; inp.setAttribute("aria-label", `${labels[i]}-savol javobi`);
     inp.oninput = () => { a[i] = inp.value; q.classList.remove("miss"); save(); };
     q.append(inp);
   } else {
     const bs = document.createElement("div"); bs.className = "bs";
-    bs.setAttribute("role", "group"); bs.setAttribute("aria-label", `${i + 1}-savol`);
+    bs.setAttribute("role", "group"); bs.setAttribute("aria-label", `${labels[i]}-savol`);
     for (const c of L[t]) {
       const b = document.createElement("button"), o = document.createElement("i");
       b.className = "b"; b.type = "button"; o.textContent = c; b.append(o); b.setAttribute("aria-pressed", a[i] === c);
@@ -69,9 +71,9 @@ types.forEach((t, i) => {
 });
 save();
 $("send").onclick = () => {
-  const miss = a.map((x, i) => x.trim() ? 0 : i + 1).filter(Boolean);
+  const miss = a.map((x, i) => x.trim() ? 0 : labels[i]).filter(Boolean);
   document.querySelectorAll(".q").forEach((q, i) => q.classList.toggle("miss", !a[i].trim()));
-  $("left").textContent = miss.length ? `${miss.length} ta savol belgilanmagan: ${miss.slice(0, 15).join(", ")}${miss.length > 15 ? "…" : ""}` : "Hamma savol belgilangan.";
+  $("left").textContent = miss.length ? `${miss.length} ta javob belgilanmagan: ${miss.slice(0, 15).join(", ")}${miss.length > 15 ? "…" : ""}` : "Hamma savol belgilangan.";
   $("err").textContent = "";
   $("dlg").showModal();
 };

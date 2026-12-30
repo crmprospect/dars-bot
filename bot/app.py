@@ -16,7 +16,7 @@ from . import report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "2"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "3"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash"
 
 
@@ -144,8 +144,8 @@ class App:
         for s in self.db.students(gid):
             if s["tg_id"]:
                 mine = [t for t in tests if self.db.sub(t["id"], s["id"])]
-                for t in mine:
-                    await self.send(s["tg_id"], self.personal(t, s, show_key), reply_markup=self.menu(s["tg_id"]))
+                for part in [p for t in mine for p in report.split(self.personal(t, s, show_key))]:
+                    await self.send(s["tg_id"], part, reply_markup=self.menu(s["tg_id"]))
                 if self.db.missing(tests, s):
                     await self.send(s["tg_id"], f"🔒 <b>{e(tests[0]['title'])}</b> yakunlandi.\nSiz bu testni topshirmadingiz.",
                                     reply_markup=self.menu(s["tg_id"]))
@@ -155,20 +155,18 @@ class App:
         sub = self.db.sub(test["id"], s["id"])
         head = f"🔒 <b>{e(g.name(test))}</b> yakunlandi.\n"
         m = g.marks(test, sub["answers"])
-        out = [head + f"Natijangiz: <b>{sum(m)}/{len(m)}</b> ({g.pct(sum(m), len(m))}%)"]
+        ball, n, lab = g.score(test["types"], m), g.total(test["types"]), g.labels(test["types"])
+        out = [head + f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)"]
         weak = g.weak(g.by_topic(test, m))
         if weak:
             out.append("\n📌 Qayta ko‘rib chiqing:\n" + "\n".join(f"• {e(n)}: {p}%" for n, p in weak))
         bad = [i for i, ok in enumerate(m) if not ok]
         if bad and show_key:
-            lines = [f"{i + 1}. siz: {e(sub['answers'][i][:40]) or 'belgilanmagan'}, to‘g‘ri: <b>{e(test['keys'][i][:40])}</b>"
-                     for i in bad]
-            body = "\n❌ Xatolar:\n" + "\n".join(lines)
-            if len("\n".join(out)) + len(body) > 3900:
-                body = "\n❌ Xato savollar: " + ", ".join(str(i + 1) for i in bad)
-            out.append(body)
+            out.append("\n❌ Xatolar:\n" + "\n".join(
+                f"{lab[i]}. siz: {e(sub['answers'][i][:40]) or 'belgilanmagan'}, "
+                f"to‘g‘ri: <b>{e(test['keys'][i].split('/')[0][:60])}</b>" for i in bad))
         elif bad:
-            out.append("\n❌ Xato savollar: " + ", ".join(str(i + 1) for i in bad))
+            out.append("\n❌ Xato savollar: " + ", ".join(lab[i] for i in bad))
         else:
             out.append("\n🎉 Hammasi to‘g‘ri!")
         return "\n".join(out)

@@ -137,7 +137,7 @@ def test_full_flow(tmp_path):
         out = await env.tap(ADMIN, "d:1:1:1")
         assert "23:59" in text(out, 11) and not text(out, 10)
         out = await env.say(11, data=ans("A", "", "C", "boshqa"))
-        assert "1/4" in text(out) and "Belgilanmagan savollar: 1" in text(out)
+        assert "1/4" in text(out) and "Belgilanmagan javoblar: 1" in text(out)
         # muddat tugadi
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
         k = len(env.s.sent)
@@ -250,6 +250,17 @@ def test_levels_from_file(tmp_path):
                                  ("Özbek", "o'zbek"), ("ega – kesim", "ega-kesim")])
 def test_norm(a, b):
     assert g.norm(a) == g.norm(b)
+
+
+def test_parts():
+    title, types, keys, topics, _ = g.parse_test({"title": "x", "types": "4*1,w*1,p*2,4*1", "topics": [[1, 2, "A"], [3, 5, "B"]],
+                                                  "keys": ["A", "loyqa, tiniq", "qari", "quloq soldi/quloq solmoq", "2", "3", "B"]})
+    t = {"types": types, "keys": keys, "topics": topics}
+    assert g.labels(types) == ["1", "2", "3a", "3b", "4a", "4b", "5"] and g.total(types) == 5
+    assert g.pack_types(types) == "4*1,w*1,p*2,4*1"
+    m = g.marks(t, ["A", "Tiniq va loyqa", "x", "Quloq solmoq", "2", "3", "C"])
+    assert g.num(g.score(types, m)) == "3,5" and g.by_topic(t, m) == [("A", 100), ("B", 50)]
+    assert not g.same("loyqa, tiniq", "loyqa") and not g.same("quloq soldi", "soldi quloq")
 
 
 def test_norm_keeps_spelling():

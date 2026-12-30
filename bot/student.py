@@ -149,11 +149,11 @@ async def submit(m: Message, d, app: App):
         logging.warning("titul xato: %s", ex)
         return await refuse("Titul o‘qilmadi. «🔄 Yangilash»ni bosib, titulni qayta oching.")
     app.db.add_sub(test["id"], st["id"], answers, at)
-    ok = g.marks(test, answers)
+    ball, n = g.score(test["types"], g.marks(test, answers)), g.total(test["types"])
     empty = sum(not a for a in answers)
     await m.answer(
-        f"✅ <b>{e(g.name(test))}</b> qabul qilindi.\nNatija: <b>{sum(ok)}/{len(ok)}</b> ({g.pct(sum(ok), len(ok))}%)"
-        + (f"\nBelgilanmagan savollar: {empty}" if empty else "")
+        f"✅ <b>{e(g.name(test))}</b> qabul qilindi.\nNatija: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)"
+        + (f"\nBelgilanmagan javoblar: {empty}" if empty else "")
         + "\n\nXatolar tahlili test yakunlangach keladi.", reply_markup=app.menu(uid))
     group = app.db.students(st["group_id"])
     if not o["closed_at"] and not any(app.db.missing(tests, s) for s in group):

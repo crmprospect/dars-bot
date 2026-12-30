@@ -159,9 +159,10 @@ def test_view(app, tid):
     tests = app.db.levels(tid)
     text = f"📝 <b>{e(t['title'])}</b>\n"
     for x in tests:
-        n = {k: x["types"].count(k) for k in "46w"}
+        n = {k: x["types"].count(k) for k in "46wp"}
+        n["w"] += n["p"] // 2
         kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("w", "yozma")) if n[k]]
-        text += (f"\n<b>{x['level']}-daraja</b>\n" if x["level"] else "") + f"Savollar: {len(x['types'])} ({', '.join(kinds)})\n"
+        text += (f"\n<b>{x['level']}-daraja</b>\n" if x["level"] else "") + f"Savollar: {g.total(x['types'])} ({', '.join(kinds)})\n"
         if x["topics"]:
             text += "\n".join(f"• {a}–{b}: {e(nm)}" for a, b, nm in x["topics"]) + "\n"
         else:
@@ -275,7 +276,7 @@ async def c_key(c: CallbackQuery, state: FSMContext, app: App):
     await state.set_state(S.key)
     await state.update_data(tid=t["id"])
     for part in report.split(f"🔑 <b>{e(g.name(t))}</b>\n" + "\n".join(
-            f"{i}. {e(k)}" for i, k in enumerate(t["keys"], 1))):
+            f"{i}. {e(k)}" for i, k in zip(g.labels(t["types"]), t["keys"]))):
         await c.message.answer(part)
     await c.message.answer("Kalitni tuzatish uchun savol raqami va to‘g‘ri javobni yozing, masalan: <code>12 B</code>. "
                            "Yozma javobda bir nechta to‘g‘ri variantni / bilan ajrating.")
@@ -372,13 +373,14 @@ async def t_due(m: Message, state: FSMContext, app: App):
 @r.message(S.key, F.text)
 async def t_key(m: Message, state: FSMContext, app: App):
     t = app.db.test((await state.get_data())["tid"])
-    mt = re.fullmatch(r"\s*(\d+)\s*[.):\-]?\s*(\S.*)", m.text)
-    if not t or not mt or not 1 <= int(mt[1]) <= len(t["keys"]):
+    mt = re.fullmatch(r"\s*(\d+[ab]?)\s*[.):\-]?\s+(\S.*)", m.text.strip())
+    lab = g.labels(t["types"]) if t else []
+    if not mt or mt[1] not in lab:
         return await m.answer("Masalan: <code>12 B</code>")
-    i = int(mt[1]) - 1
+    i = lab.index(mt[1])
     try:
-        t["keys"][i] = g.clean_key(t["types"][i], mt[2], i + 1)
+        t["keys"][i] = g.clean_key(t["types"][i], mt[2], lab[i])
     except ValueError as ex:
         return await m.answer(f"❌ {e(str(ex))}")
     app.db.set_keys(t["id"], t["keys"])
-    await m.answer(f"✅ {i + 1}-savol kaliti: <b>{e(t['keys'][i])}</b>. Natijalar yangi kalit bilan hisoblanadi.")
+    await m.answer(f"✅ {lab[i]}-savol kaliti: <b>{e(t['keys'][i])}</b>. Natijalar yangi kalit bilan hisoblanadi.")

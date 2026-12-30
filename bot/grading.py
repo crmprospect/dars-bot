@@ -1,9 +1,12 @@
-"""Javoblarni tekshirish va tahlil. Savol turlari: "4" = A–D, "6" = A–F, "w" = yozma javob."""
+"""Javoblarni tekshirish va tahlil.
+
+Savol turlari: "4" = A–D, "6" = A–F, "w" = yozma javob, "p" = a va b qismli yozma savolning bir qismi.
+"p" doim juft keladi: ikki qator bitta savol (12a, 12b), har qismi yarim ball."""
 import re
 
 LETTERS = {"4": "ABCD", "6": "ABCDEF"}
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
-MAX_Q = 100
+MAX_Q = 200
 _APOS = re.compile("[\u02bb\u02bc\u2018\u2019\u201b`\u00b4\u2032]")
 _NEW = str.maketrans({"ö": "o'", "õ": "o'", "ğ": "g'", "ş": "sh", "ç": "ch"})
 
@@ -16,11 +19,48 @@ def norm(s: str) -> str:
     return " ".join(t.split()) or s
 
 
+def numbers(types) -> list[int]:
+    """Har javob qatorining savol raqami: 12a va 12b ikkalasi 12."""
+    out, n, half = [], 0, False
+    for t in types:
+        half = t == "p" and not half
+        n += t != "p" or half
+        out.append(n)
+    return out
+
+
+def labels(types) -> list[str]:
+    nums = numbers(types)
+    return [f"{n}{'b' if i and nums[i - 1] == n else 'a'}" if t == "p" else str(n)
+            for i, (t, n) in enumerate(zip(types, nums))]
+
+
+def score(types, m) -> float:
+    return sum(ok * (0.5 if t == "p" else 1) for t, ok in zip(types, m))
+
+
+def total(types) -> int:
+    return numbers(types)[-1]
+
+
+def num(x) -> str:
+    return f"{x:g}".replace(".", ",")
+
+
+def _bag(s):
+    """Ikki va undan ortiq qismli javob: tartib va ajratish belgisi ahamiyatsiz."""
+    return sorted(w for w in re.split(r"[\s-]+", norm(s)) if w not in ("va", "bilan"))
+
+
+def same(key, ans) -> bool:
+    return norm(key) == norm(ans) or ("," in key and _bag(key) == _bag(ans))
+
+
 def is_right(typ, key, ans) -> bool:
     if not ans:
         return False
-    if typ == "w":
-        return norm(ans) in {norm(k) for k in key.split("/") if k.strip()}
+    if typ in "wp":
+        return any(same(k, ans) for k in key.split("/") if k.strip())
     return ans == key
 
 
@@ -35,9 +75,10 @@ def pct(a, b) -> int:
 def by_topic(test, m) -> list[tuple[str, int]]:
     """[(mavzu, foiz)] — bir nomli mavzular birlashtiriladi."""
     agg = {}
+    rows = list(zip(numbers(test["types"]), test["types"], m))
     for lo, hi, name in test["topics"]:
         r = agg.setdefault(name, [0, 0])
-        r[0] += sum(m[lo - 1:hi])
+        r[0] += sum(ok * (0.5 if t == "p" else 1) for n, t, ok in rows if lo <= n <= hi)
         r[1] += hi - lo + 1
     return [(n, pct(a, b)) for n, (a, b) in agg.items()]
 
@@ -54,19 +95,19 @@ def pack_types(types) -> str:
             out[-1][1] += 1
         else:
             out.append([t, 1])
-    return ",".join(f"{t}*{n}" for t, n in out)
+    return ",".join(f"{t}*{n // 2 if t == 'p' else n}" for t, n in out)
 
 
 def clean_answers(test, raw) -> list[str]:
     """Tituldan kelgan javoblarni tekshiradi; shakli noto‘g‘ri bo‘lsa ValueError."""
     if not isinstance(raw, list) or len(raw) != len(test["types"]):
         raise ValueError("javoblar soni mos emas")
-    return [clean_key(t, a, i, allow_empty=True) for i, (t, a) in enumerate(zip(test["types"], raw), 1)]
+    return [clean_key(t, a, i, allow_empty=True) for t, a, i in zip(test["types"], raw, labels(test["types"]))]
 
 
 def clean_key(typ, val, n, allow_empty=False) -> str:
-    v = str(val or "").strip()[:200]
-    if typ != "w":
+    v = str(val or "").strip()[:300]
+    if typ not in "wp":
         v = v.upper()
         if v and v not in tuple(LETTERS[typ]):
             raise ValueError(f"{n}-savol: «{v}» varianti yo‘q")
@@ -90,17 +131,19 @@ def parse_test(d) -> tuple[str, list, list, list, int]:
     types = []
     for part in str(d.get("types", "")).split(","):
         t, _, n = part.partition("*")
-        if t not in ("4", "6", "w") or not n.isdigit() or len(types) + int(n) > MAX_Q:
+        if t not in ("4", "6", "w", "p") or not n.isdigit() or len(types) + int(n) * 2 > MAX_Q * 2:
             raise ValueError("savollar tuzilishi noto‘g‘ri")
-        types += [t] * int(n)
+        types += [t] * int(n) * (2 if t == "p" else 1)
+    if len(types) > MAX_Q:
+        raise ValueError(f"savollar ko‘p, chegara {MAX_Q}")
     raw = d.get("keys")
     if not types or not isinstance(raw, list) or len(raw) != len(types):
         raise ValueError("kalitlar soni savollar soniga mos emas")
-    keys = [clean_key(t, k, i) for i, (t, k) in enumerate(zip(types, raw), 1)]
+    keys = [clean_key(t, k, i) for t, k, i in zip(types, raw, labels(types))]
     topics = []
     for lo, hi, nm in d.get("topics") or []:
         lo, hi, nm = int(lo), int(hi), " ".join(str(nm).split())[:60]
-        if not nm or not 1 <= lo <= hi <= len(types):
+        if not nm or not 1 <= lo <= hi <= total(types):
             raise ValueError(f"mavzu oralig‘i noto‘g‘ri: {lo}–{hi} {nm}")
         topics.append([lo, hi, nm])
     return title, types, keys, topics, level
