@@ -456,16 +456,20 @@ def open_view(app, tid, gid):
     if not t:
         return test_view(app, tid)
     st = [s for s in app.db.students(gid) if app.db.applies(t, s)]
-    miss = [s["name"] for s in st if app.db.missing(t, s)]
+    none = [s for s in st if app.db.missing(t, s)]
+    lock = [s["name"] for s in none if app.db.locked(t, s)]
+    miss = [s["name"] for s in none if s["name"] not in lock]
     best = [(s, b) for s in st if (b := app.db.best(t, s["id"]))]
     redo = [(s, b) for s, b in best if b[1] < g.PASS]
     text = (f"📝 <b>{e(g.name(t))}</b>, {e(grp['name'])}\nHolat: <b>{status(app, o)}</b>\n"
-            f"Topshirdi: {len(st) - len(miss)}/{len(st)}" + ("" if t["exam"] else f", {g.PASS}% dan o‘tdi: {len(best) - len(redo)}"))
+            f"Topshirdi: {len(st) - len(none)}/{len(st)}" + ("" if t["exam"] else f", {g.PASS}% dan o‘tdi: {len(best) - len(redo)}"))
     if redo and not t["exam"]:
         text += "\n\n🔁 Qayta ishlashi kerak:\n" + "\n".join(
             f"• {e(s['name'])}: {b[1]}% ({b[0]['tries']}-urinish)" for s, b in redo[:40])
     if miss and o:
         text += "\n\nYubormaganlar:\n" + "\n".join(f"• {e(n)}" for n in miss[:40])
+    if lock and o:
+        text += "\n\n🔒 Navbati kelmaganlar:\n" + "\n".join(f"• {e(n)}" for n in lock[:20])
     p = f"{tid}:{gid}"
     live = o and not o["closed_at"]
     return text, ikb(

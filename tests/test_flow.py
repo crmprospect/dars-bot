@@ -523,6 +523,60 @@ def test_daily_backup(tmp_path):
     run(go())
 
 
+def test_locked_student_is_told_the_truth(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        env.db.x("UPDATE students SET joined=0")
+        for n in (1, 2):
+            await env.say(ADMIN, data={**TEST, "title": f"{n}-dars testi"})
+            await env.tap(ADMIN, f"d:{n}:1:1")
+        await env.say(10, data=ans("A", "A", "B", "x", t=1))        # 1-darsdan o‘tmadi: 2-dars yopiq
+        await env.say(11, data=ans("A", "B", "F", "Mehrob", t=1))   # o‘tdi, lekin 2-darsni topshirmadi
+        assert "Navbati kelmaganlar:\n• Aliyev Vali" in text(await env.tap(ADMIN, "o:2:1"))
+        out = await env.tap(ADMIN, "end:2:1")
+        assert "hali ochilmagan: avval «1-dars testi»" in text(out, 10) and "titul siz uchun ochiq" not in text(out, 10)
+        assert "titul siz uchun ochiq" in text(out, 11)
+        rep = text(out, ADMIN)
+        assert "Topshirdi: <b>0/3</b>" in rep and "Navbati kelmaganlar (1)" in rep and "Yubormaganlar (2)" in rep
+        # 1-darsdan o‘tgach, 2-dars muddati o‘tgan bo‘lsa ham ochiladi
+        out = await env.say(10, data=ans("A", "B", "F", "Mehrob", t=1))
+        assert buttons(out, 10) == ["✍️ 2-dars testi"]
+    run(go())
+
+
+def test_exam_answer_sent_in_time_but_late(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        await env.say(ADMIN, data=EXAM)
+        await env.tap(ADMIN, "ea:1:1")
+        for uid, n in ((10, 20),):
+            await env.say(uid, data=exam_ans(n))
+        env.db.add_student(1, "Olimov Olim", 20, phone="+1")
+        await env.say(20, data=exam_ans(40))
+        now = dt.datetime.now(dt.timezone.utc)
+        env.db.x("UPDATE opens SET due=?", time.time() - 30)
+        await env.app.tick()
+        # muddatdan keyin yuborilgani o‘tmaydi
+        assert "tugagan" in text(await env.say(11, data=exam_ans(30), date=now - dt.timedelta(seconds=10))) and not env.db.sub(1, 2)
+        # muddatdan oldin yuborilib, kechikib yetgani qabul qilinadi
+        out = await env.say(11, data=exam_ans(30), date=now - dt.timedelta(seconds=60))
+        assert "qabul qilindi" in text(out) and "30/49" in text(out) and env.db.sub(1, 2)
+        assert "bir marta" in text(await env.say(11, data=exam_ans(49), date=now - dt.timedelta(seconds=60)))
+        k = len(env.s.sent)
+        await env.app.tick()
+        assert not text(env.s.sent[k:], 11)      # bir daqiqa kutib, hammasini birga hisoblaydi
+        await env.app.flush_late(0)
+        out = env.s.sent[k:]
+        assert "kechikib yetgan" in text(out, ADMIN) and "Karimova Malika" in text(out, ADMIN) and "3/4" in text(out, ADMIN)
+        assert "Sertifikat balli" in text(out, 11) and "2/3" in text(out, 11) and not text(out, 10)
+        k = len(env.s.sent)
+        await env.app.flush_late(0)
+        assert len(env.s.sent) == k
+    run(go())
+
+
 def test_pass_mark():
     t = {"types": ["4"] * 100, "keys": ["A"] * 100, "topics": []}
     r = lambda n: g.result(t, ["A"] * n + ["B"] * (100 - n))  # noqa: E731

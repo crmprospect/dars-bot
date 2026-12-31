@@ -36,6 +36,7 @@ class App:
         self.picked = {}        # ustoz bir nechta dars belgilayotganda: (ustoz, guruh) -> darslar
         self.plan = {}          # ustoz test ochayotganda: ustoz -> {n, tids, due, gids}
         self.backup_at = 0      # keyingi zaxira urinishi vaqti
+        self.late = {}          # muddatida yuborilib, natijalardan keyin yetgan sertifikat javoblari: test -> (vaqt, o‘quvchilar)
         self.relevel = {}       # daraja o‘zgargan o‘quvchi: (eski daraja, vaqt)
 
     def spawn(self, coro):
@@ -264,6 +265,9 @@ class App:
                 text = (f"{title} muddati tugadi. Natijangiz {best[1]}%, {g.PASS}% kerak edi.\n"
                         f"🔁 Qayta ishlashingiz shart: titul siz uchun ochiq. {g.PASS}% olmaguningizcha keyingi test ochilmaydi.\n\n"
                         + self.diagnosis(t, g.by_topic(t, g.marks(t, best[0]["answers"]))))
+            elif debt := self.db.locked(t, s):
+                text = (f"{title} muddati tugadi. Bu test siz uchun hali ochilmagan: avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling, "
+                        "keyin u ochiladi.")
             else:
                 text = (f"{title} muddati tugadi, siz topshirmadingiz.\n❗️ Baribir topshirishingiz shart: titul siz uchun ochiq. "
                         f"{g.PASS}% olmaguningizcha keyingi test ochilmaydi.")
@@ -307,6 +311,27 @@ class App:
                 for p in report.split(text):
                     await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
                 await asyncio.sleep(0.05)
+
+    async def flush_late(self, wait=60):
+        """Kechikib yetgan sertifikat javoblari qo‘shilgach, natija bir marta qayta hisoblanib, ustozga yuboriladi."""
+        for tid, (at, sids) in list(self.late.items()):
+            if time.time() - at < wait:
+                continue
+            del self.late[tid]
+            t = self.db.test(tid)
+            if not t or not self.db.fully_closed(tid):
+                continue
+            x = exam.build(self.db, t)
+            names = ", ".join(e(self.db.student(i)["name"]) for i in sids)
+            for a in self.cfg.admins:
+                await self.send(a, f"🎓 <b>{e(g.name(t))}</b>: muddatida yuborilgan, lekin kechikib yetgan javob qo‘shildi ({names}). "
+                                   "Natijalar qayta hisoblandi, boshqalarning balli ham biroz o‘zgargan bo‘lishi mumkin.")
+                await self.send_exam(a, x)
+            for sid in sids:
+                s, sub = self.db.student(sid), self.db.sub(tid, sid)
+                if s["tg_id"] and sub and x.of(sid):
+                    for p in report.split(self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, sid))):
+                        await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
 
     def key_safe(self, t):
         gids = [o["group_id"] for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", t["id"])]
@@ -406,6 +431,7 @@ class App:
 
     async def tick(self):
         await self.flush_levels()
+        await self.flush_late()
         exams = {}
         for o in self.db.due_now(time.time()):
             if self.db.test(o["test_id"])["exam"]:

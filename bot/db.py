@@ -268,7 +268,8 @@ class DB:
         for o in sorted(rows, key=lambda o: (g.order(o["title"]), o["level"], o["test_id"])):
             t, ser = self.test(o["test_id"]), g.series(o["title"])
             if t["exam"]:       # bir marta, muddatida; qarz bo‘lmaydi va qarz sabab yopilmaydi
-                if not (o["closed_at"] or o["due"] and o["due"] <= now or self.sub(t["id"], st["id"])):
+                end = o["due"] or o["closed_at"]        # muddatgacha yuborilib, kechikib yetgan javob ham qabul qilinadi
+                if not (end and end <= now or self.sub(t["id"], st["id"])):
                     out.append({**dict(o), "over": False, "pct": None})
                 continue
             if ser in debts or not self.applies(t, st):
@@ -284,6 +285,15 @@ class DB:
             if best or over:
                 debts[ser] = out[-1]
         return out, list(debts.values())
+
+    def locked(self, t, st, now=None):
+        """Test shu o‘quvchiga hali ochilmaganmi? Uni to‘sib turgan qarz (test) yoki None."""
+        if t["exam"] or self.sub(t["id"], st["id"]) or not self.open_(t["id"], st["group_id"]):
+            return None
+        items, debts = self.agenda(st, now or time.time())
+        if any(o["test_id"] == t["id"] for o in items):
+            return None
+        return next((d for d in debts if g.series(d["title"]) == g.series(t["title"])), None)
 
     # ---- javoblar
     def sub(self, tid, sid):

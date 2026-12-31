@@ -260,6 +260,10 @@ async def submit(m: Message, d, app: App):
     diag = app.diagnosis(test, at_[-1]["topics"], at_[-2]["topics"] if tries > 1 else ())
     if test["exam"]:
         o = app.db.open_(test["id"], st["group_id"])
+        if app.db.fully_closed(test["id"]):         # natijalar hisoblanib bo‘lgan edi
+            app.late[test["id"]] = (time.time(), [*app.late.get(test["id"], (0, []))[1], st["id"]])
+            return await refuse("✅ Javobingiz muddatida yuborilgan, kechikib yetgan bo‘lsa ham qabul qilindi.\n"
+                                f"Natija: <b>{g.num(ball)}/{n}</b> ({p}%). Sertifikat balli bir necha daqiqada keladi.")
         out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
             + (f" (sizning guruhingizda {app.fmt(o['due'])})." if o["due"] else ".")
         for part in split(out):

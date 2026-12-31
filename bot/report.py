@@ -29,6 +29,7 @@ class Report:
     total: int
     rows: list = field(default_factory=list)      # topshirganlar, yuqoridan pastga
     missing: list = field(default_factory=list)
+    locked: list = field(default_factory=list)    # navbati kelmaganlar: oldingi testdan o‘tmagan
     topics: list = field(default_factory=list)    # guruh bo‘yicha (mavzu, foiz)
     hard: list = field(default_factory=list)      # (savol, to‘g‘ri yechganlar foizi)
     has_topics: bool = False
@@ -53,7 +54,7 @@ def build(db, test, gid) -> Report:
     for s in students:
         sub = db.sub(test["id"], s["id"])
         if not sub:
-            r.missing.append(s["name"])
+            (r.locked if db.locked(test, s) else r.missing).append(s["name"])
             continue
         m = g.marks(test, sub["answers"])
         all_marks.append(m)
@@ -91,12 +92,14 @@ def note(row: Row) -> str:
 def text(r: Report) -> str:
     e = html.escape
     out = [f"📊 <b>{e(r.title)}</b>, {e(r.group)}",
-           f"Topshirdi: <b>{len(r.rows)}/{len(r.rows) + len(r.missing)}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>",
+           f"Topshirdi: <b>{len(r.rows)}/{len(r.rows) + len(r.missing) + len(r.locked)}</b>. O‘rtacha o‘zlashtirish: <b>{r.avg}%</b>",
            f"{g.PASS}% va undan yuqori: <b>{r.ok}</b>. Qayta ishlashi kerak: <b>{len(r.rows) - r.ok}</b>", ""]
     for i, row in enumerate(r.rows, 1):
         out.append(f"{i}. {'✅' if row.pct >= g.PASS else '🔁'} <b>{e(row.name)}</b>: {g.num(row.score)}/{r.total} ({row.pct}%){note(row)}\n    {e(flaw(row, r))}")
     if r.missing:
         out += ["", f"❌ <b>Yubormaganlar ({len(r.missing)}):</b>"] + [f"• {e(n)}" for n in r.missing]
+    if r.locked:
+        out += ["", f"🔒 <b>Navbati kelmaganlar ({len(r.locked)}), avval oldingi testdan {g.PASS}% olishi kerak:</b>"] + [f"• {e(n)}" for n in r.locked]
     low = [t for t in r.topics if t[1] < g.WEAK]
     if low:
         out += ["", "📌 <b>Guruh qayta ko‘rishi kerak:</b>"] + [f"• {e(n)}: {p}%" for n, p in low]
@@ -187,11 +190,13 @@ def _page(r, rows, idx, count) -> bytes:
         y += 14
         d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
     if idx == count - 1:
-        if r.missing:
+        for names, head, col in ((r.missing, "Yubormaganlar", RED), (r.locked, "Navbati kelmaganlar", AMBER)):
+            if not names:
+                continue
             y += 34
-            d.text((PAD, y), f"Yubormaganlar ({len(r.missing)})", font=_f(30, True), fill=RED)
+            d.text((PAD, y), f"{head} ({len(names)})", font=_f(30, True), fill=col)
             y += 46
-            for line in _wrap(d, ", ".join(r.missing), _f(27), W - 2 * PAD, 40):
+            for line in _wrap(d, ", ".join(names), _f(27), W - 2 * PAD, 40):
                 d.text((PAD, y), line, font=_f(27), fill=INK)
                 y += 38
         if r.topics:
