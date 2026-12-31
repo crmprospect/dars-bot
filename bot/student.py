@@ -59,11 +59,11 @@ def admin_help(app):
         return "Assalomu alaykum, ustoz! Tayyor testlarni ochish uchun Claude bergan /kalit xabarini shu yerga yuboring."
     out = ["Assalomu alaykum, ustoz!"]
     if app.db.tests():
-        out.append("Testlar tayyor. Ular o‘quvchilarga siz ochganingizdan keyingina ko‘rinadi.")
+        out.append(f"Dars testlari doim ochiq: o‘quvchi {g.PASS}% olsa, keyingi dars testi o‘zi ochiladi. 1- va 2-daraja alohida navbatda.")
     grps = app.db.groups()
     if len(grps) == 1:
         out.append(f"O‘quvchilar shu havola orqali yoki botga start bosib ro‘yxatdan o‘tadi:\n{app.link(grps[0])}")
-    out.append("Test ochish: <b>📝 Testlar</b> → bo‘lim → test → muddat → guruh. "
+    out.append("Milliy sertifikat va MS namunasini o‘zingiz ochasiz: <b>📝 Testlar</b> → bo‘lim → test → muddat → guruh. "
                "Bir nechtasini birdan ochish uchun «☑️ Bir nechtasini tanlash»ni bosing.")
     return "\n\n".join(out)
 
@@ -193,8 +193,8 @@ async def web_data(m: Message, state: FSMContext, app: App):
     except (ValueError, KeyError, TypeError):
         return await m.answer("Ma’lumot o‘qilmadi, qayta urinib ko‘ring.")
     if kind == "test" and m.from_user.id in app.cfg.admins:
-        from .admin import save_test
-        return await save_test(m, d, app)
+        from .admin import save_test, tell_new
+        return tell_new(app, [await save_test(m, d, app)])
     if kind == "ans":
         return await submit(m, d, app)
 
@@ -217,7 +217,7 @@ async def submit(m: Message, d, app: App):
     except (TypeError, ValueError):
         test = None
     at = m.date.timestamp()     # xabar Telegramga yetib kelgan vaqt: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
-    items, debts = app.db.agenda(st, min(at, time.time())) if st else ([], [])
+    items = app.db.agenda(st, min(at, time.time())) if st else []
     item = next((o for o in items if test and o["test_id"] == test["id"]), None)
     if uid in app.cfg.admins and test and not item:
         return await preview(m, test, d, app)
@@ -230,22 +230,22 @@ async def submit(m: Message, d, app: App):
     if not item:
         if test and test["exam"] and app.db.sub(test["id"], st["id"]):
             return await refuse("Siz bu testni topshirgansiz. Milliy sertifikat testi bir marta topshiriladi.")
-        if test and test["exam"] and app.db.open_(test["id"], st["group_id"]):
-            return await refuse("Bu testning vaqti tugagan.")
         if test and app.db.passed(test, st["id"]):
-            return await refuse(f"Siz bu testdan {g.PASS}% dan yuqori olgansiz, qayta topshirish shart emas.")
-        if test and not app.db.open_(test["id"], st["group_id"]):
-            return await refuse("Bu test sizning guruhingiz uchun ochiq emas.")
-        debt = next((d for d in debts if test and g.series(d["title"]) == g.series(test["title"]) and d["test_id"] != test["id"]), None)
-        if debt:
-            return await refuse(f"🔒 Avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling, keyin bu test ochiladi.")
+            return await refuse(f"Siz bu testdan {g.PASS}% yoki undan yuqori olgansiz, qayta topshirish shart emas.")
+        if test and (now := app.db.locked(test, st)):
+            return await refuse(f"🔒 Avval «{e(g.name(now))}»dan kamida {g.PASS}% oling, keyin bu test ochiladi.")
+        if test and g.section(test) != "d":
+            return await refuse("Bu testning vaqti tugagan." if app.db.open_(test["id"], st["group_id"])
+                                else "Bu test sizning guruhingiz uchun ochiq emas.")
         return await refuse("Bu titul sizga mos emas. Pastdagi tugmani bosing.")
     try:
         answers = g.clean_answers(test, d.get("a"))
     except ValueError as ex:
         logging.warning("titul xato: %s", ex)
         return await refuse("Titul o‘qilmadi. «🔄 Yangilash»ni bosib, titulni qayta oching.")
-    again = 0 if test["exam"] else app.db.retry_at(test["id"], st["id"])
+    again = item["again"]
+    if at < again and item["due"] and again >= item["due"]:
+        return await refuse("⏳ Qayta yuborishga vaqt qolmadi: muddat 1 soat o‘tmasdan tugaydi. Bu urinish hisoblanmadi.")
     if at < again:
         return await refuse(f"⏳ Qayta yuborish soat {app.hour(again)} dan keyin ochiladi. Bu urinish hisoblanmadi, javoblaringiz titulda turibdi.\n"
                             "Shu vaqtda xato mavzularni takrorlang: «📊 Bilim tahlilim».")
@@ -258,37 +258,40 @@ async def submit(m: Message, d, app: App):
            + f".\nNatija: <b>{g.num(ball)}/{n}</b> ({p}%)" + (f"\n{g.path([a['pct'] for a in at_])}" if tries > 1 else "")
            + (f"\nBelgilanmagan javoblar: {empty}" if empty else ""))
     diag = app.diagnosis(test, at_[-1]["topics"], at_[-2]["topics"] if tries > 1 else ())
+    sec, due, ok = g.section(test), item["due"], p >= g.PASS
     if test["exam"]:
-        o = app.db.open_(test["id"], st["group_id"])
         if app.db.fully_closed(test["id"]):         # natijalar hisoblanib bo‘lgan edi
             app.late[test["id"]] = (time.time(), [*app.late.get(test["id"], (0, []))[1], st["id"]])
             return await refuse("✅ Javobingiz muddatida yuborilgan, kechikib yetgan bo‘lsa ham qabul qilindi.\n"
                                 f"Natija: <b>{g.num(ball)}/{n}</b> ({p}%). Sertifikat balli bir necha daqiqada keladi.")
         out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
-            + (f" (sizning guruhingizda {app.fmt(o['due'])})." if o["due"] else ".")
+            + (f" (sizning guruhingizda {app.fmt(due)})." if due else ".")
         for part in split(out):
             await m.answer(part, reply_markup=app.menu(uid))
         return
-    if p >= g.PASS:
-        out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎉 Test siz uchun tugadi."
-        items, _ = app.db.agenda(app.db.student(st["id"]), time.time())
-        if items:
-            out += "\n\n" + app.pending_text(st)
+    again = app.db.retry_at(test["id"], st["id"])
+    if ok:
+        wrong = [x for x, r_ in zip(g.labels(test["types"]), g.marks(test, answers)) if not r_]
+        out = "✅ " + out + (f"\n\n{diag}" if diag else "")
+        if sec == "d" and wrong:        # dars testi yakunlanmaydi, xato raqamlari shu yerda aytiladi
+            out += "\n\n❌ Xato savollar: " + g.join(wrong)
     else:
-        out = (f"⚠️ <b>Diqqat! Natijangiz {g.PASS}% dan past.</b>\nTestni qayta ishlashingiz shart. "
-               f"{g.PASS}% olmaguningizcha keyingi test siz uchun ochilmaydi.\n\n{out}"
-               + (f"\n\n{diag}" if diag else "")
-               + f"\n\nShu mavzularni takrorlang. Soat {app.hour(app.db.retry_at(test['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta yuborasiz. "
-               "Oldingi javoblaringiz titulda turadi.")
+        retry = "Muddat 1 soat o‘tmasdan tugaydi, shuning uchun qayta ishlashga vaqt qolmadi." if due and again >= due else \
+            f"Shu mavzularni takrorlang. Soat {app.hour(again)} dan keyin pastdagi 🔁 tugma orqali qayta yuborasiz. Oldingi javoblaringiz titulda turadi."
+        out = (f"⚠️ <b>Diqqat! Natijangiz {g.PASS}% dan past.</b>\n"
+               + (f"{g.PASS}% olmaguningizcha keyingi dars testi ochilmaydi.\n\n" if sec == "d" else "\n") + out
+               + (f"\n\n{diag}" if diag else "") + "\n\n" + retry)
+    if ok:
+        out += "\n\n🎉 Test siz uchun tugadi.\n\n" + app.pending_text(st)
     for part in split(out):
         await m.answer(part, reply_markup=app.menu(uid))
-    o = app.db.open_(test["id"], st["group_id"])
-    group = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)]
-    if p >= g.PASS and not o["closed_at"] and all(app.db.passed(test, s["id"]) for s in group):
+    group, o = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)], app.db.open_(test["id"], st["group_id"])
+    if ok and not (o and o["closed_at"]) and all(app.db.passed(test, s["id"]) for s in group):
+        k = f"{test['id']}:{st['group_id']}"
         for a in app.cfg.admins:
             await app.send(a, f"🎉 <b>{e(g.name(test))}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
                               f"hamma {g.PASS}% dan o‘tdi ({len(group)} kishi).",
-                           reply_markup=ikb([("Yakunlash va hisobot", f"end:{test['id']}:{st['group_id']}")]))
+                           reply_markup=ikb([("Yakunlash va hisobot", f"end:{k}") if o else ("📊 Hisobot", f"r:{k}")]))
 
 
 @r.message(StateFilter(None), F.text, ~F.text.startswith("/"))

@@ -39,7 +39,7 @@ def short(names) -> str:
 
 def load(app) -> list[str]:
     """Yangi yoki o‘zgargan testlarni bazaga qo‘shadi. Ustoz o‘chirgan test qayta tiklanmaydi."""
-    key, done = app.db.get("seed_key"), []
+    key, done, new = app.db.get("seed_key"), [], []
     if not key:
         return done
     for p in files():
@@ -65,10 +65,13 @@ def load(app) -> list[str]:
                          json.dumps(keys, ensure_ascii=False), json.dumps(topics, ensure_ascii=False), old["id"])
                 app.db.recount(old["id"])
             elif not old_digest:
-                app.db.add_test(title, types, keys, topics, level, bool(d.get("exam")))
+                tid = app.db.add_test(title, types, keys, topics, level, bool(d.get("exam")))
+                new += [tid] if g.section(app.db.test(tid)) == "d" else []
             app.db.put(mark, digest)
             if old or not old_digest:
                 done.append(name)
     if done and not app.db.groups():
         app.db.add_group("Mening guruhim")
+    if new and app.reachable():
+        app.spawn(app.new_lessons(new))
     return done

@@ -21,7 +21,7 @@ e = html.escape
 @dataclass
 class Item:
     title: str
-    state: str                      # ok | redo | missed | locked | exam
+    state: str                      # ok | redo (dars, qayta ishlaydi) | low (muddatli test, 81% ga yetmagan) | missed | locked | exam | wait
     pct: int | None = None          # eng yaxshi natija
     history: list = field(default_factory=list)
     late: bool = False
@@ -36,6 +36,11 @@ class Student:
     period: str
     items: list
     topics: list                    # [(mavzu, foiz)], zaifidan kuchlisiga
+    road: list = field(default_factory=list)        # dars testlari: [(daraja, o‘tgani, hammasi)], davrdan qat’i nazar
+
+    @property
+    def lessons(self):
+        return f"{sum(a for _, a, _ in self.road)}/{sum(n for *_, n in self.road)}"
 
     @property
     def done(self):
@@ -61,9 +66,8 @@ def student(db, st, days, tz, exams=None) -> Student:
     """days=0: hamma testlar. exams: hisoblangan sertifikat natijalari (guruh bo‘yicha takror hisoblamaslik uchun)."""
     now, exams = time.time(), {} if exams is None else exams
     since = now - days * DAY if days else 0
-    opens = {o["test_id"]: o for o in db.all("SELECT * FROM opens WHERE group_id=?", st["group_id"])}
+    opens = {o["test_id"]: o for o in db.opens(st["group_id"])}
     subs = {r["test_id"] for r in db.all("SELECT DISTINCT test_id FROM attempts WHERE student_id=? AND at>=?", st["id"], since)}
-    can = {o["test_id"] for o in db.agenda(st, now)[0]}
     items, agg = [], {}
     for t in sorted(filter(None, map(db.test, subs | set(opens))), key=lambda t: (g.section(t), g.order(t["title"]), t["level"])):
         o, name = opens.get(t["id"]), g.name(t).replace(" testi", "")
@@ -71,11 +75,11 @@ def student(db, st, days, tz, exams=None) -> Student:
         if t["id"] not in subs:
             # muddati shu davrda tugagan va topshirilmagan test; ochiq turgani hali kamchilik emas
             if o and end and since <= end <= now and end >= st["joined"] and db.missing(t, st):
-                items.append(Item(name, "missed" if t["exam"] or t["id"] in can else "locked"))
+                items.append(Item(name, "missed"))
             continue
         sub, p = db.best(t, st["id"])
         hist = db.history(t["id"], st["id"])
-        it = Item(name, "exam" if t["exam"] else "ok" if p >= g.PASS else "redo", p, hist, bool(end and (sub["first_at"] or 0) > end))
+        it = Item(name, _state(t, p), p, hist, bool(end and (sub["first_at"] or 0) > end))
         if t["exam"] and db.fully_closed(t["id"]):
             if t["id"] not in exams:
                 exams[t["id"]] = ex.build(db, t)
@@ -86,7 +90,11 @@ def student(db, st, days, tz, exams=None) -> Student:
         for n, v in g.by_topic(t, g.marks(t, sub["answers"])):
             agg.setdefault(n, []).append(v)
     topics = sorted(((n, round(sum(v) / len(v))) for n, v in agg.items()), key=lambda x: x[1])
-    return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics)
+    return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics, db.progress(st))
+
+
+def _state(t, p) -> str:
+    return "exam" if t["exam"] else "ok" if p >= g.PASS else "redo" if g.section(t) == "d" else "low"
 
 
 def word(i: Item) -> str:
@@ -94,8 +102,8 @@ def word(i: Item) -> str:
     if i.state == "missed":
         return "topshirmagan"
     if i.state == "locked":
-        return f"ochilmagan: oldingi testdan {g.PASS}% olishi kerak"
-    out = i.ball or {"ok": "o‘zlashtirdi", "redo": "qayta ishlashi kerak", "exam": "topshirdi"}[i.state]
+        return f"navbati kelmagan: oldingi darsdan {g.PASS}% olishi kerak"
+    out = i.ball or {"ok": "o‘zlashtirdi", "redo": "qayta ishlashi kerak", "low": f"{g.PASS}% ga yetmadi", "exam": "topshirdi"}[i.state]
     if len(i.history) > 1:
         out += f", {len(i.history)} urinishda (birinchisi {i.history[0]}%)"
     return out + (", muddatdan keyin" if i.late else "")
@@ -103,8 +111,10 @@ def word(i: Item) -> str:
 
 def summary(s: Student) -> str:
     out = [f"👤 <b>{e(s.name)}</b>, {e(s.group)}", f"🗓 {s.period}", ""]
+    if s.road:
+        out.append("📘 Dars testlari: " + ", ".join(f"{f'{lv}-darajada ' if lv else ''}<b>{a}/{n}</b> tasidan o‘tgan" for lv, a, n in s.road))
     if not s.items:
-        return "\n".join(out + ["Bu davrda test bo‘lmagan."])
+        return "\n".join(out + ["Bu davrda test topshirmagan." if s.road else "Bu davrda test bo‘lmagan."])
     out.append(f"Topshirdi: <b>{len(s.done)}/{len(s.items)}</b>" + (f", o‘rtacha natija: <b>{s.avg}%</b>" if s.done else ""))
     weak = [n for n, p in s.topics if p < g.WEAK][:4]
     good = [n for n, p in reversed(s.topics) if p >= g.PASS][:4]
@@ -164,7 +174,7 @@ def image(s: Student) -> bytes:
     d = ImageDraw.Draw(img)
     y = _head(d, s.name, f"{s.group}. {s.period}")
     y = _cells(d, y, [("O‘rtacha natija", "–" if s.avg is None else f"{s.avg}%", GREY if s.avg is None else _color(s.avg)),
-                      ("Topshirdi", f"{len(s.done)}/{len(s.items)}", INK), ("O‘zlashtirdi", str(s.passed), GREEN)])
+                      ("Topshirdi", f"{len(s.done)}/{len(s.items)}", INK), ("O‘zlashtirdi", str(s.passed), GREEN)] + ([("O‘tgan darslari", s.lessons, INK)] if s.road else []))
     d.line((PAD, y, W - PAD, y), fill=INK, width=3)
     if len(s.items) > len(items):
         y += 12
@@ -177,7 +187,7 @@ def image(s: Student) -> bytes:
         d.text((W - PAD, y), val, font=_f(32, True), fill=col, anchor="ra")
         y += 40
         d.text((PAD, y), _wrap(d, word(i), _f(24), W - 2 * PAD, 1)[0], font=_f(24),
-               fill=RED if i.state == "missed" else AMBER if i.state == "redo" else GREY)
+               fill=RED if i.state == "missed" else AMBER if i.state in ("redo", "low") else GREY)
         y += 36
         d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
     if s.topics:
@@ -191,11 +201,11 @@ def tests_of(db, gid=0, sid=0) -> list:
     """Hisoboti bor testlar: guruhga ochilgan yoki o‘quvchi topshirgan; bo‘lim va dars tartibida."""
     if sid:
         st = db.student(sid)
-        rows = db.all("SELECT test_id FROM opens WHERE group_id=? UNION SELECT test_id FROM subs WHERE student_id=?", st["group_id"], sid)
+        gid, rows = st["group_id"], db.all("SELECT test_id FROM subs WHERE student_id=?", sid)
     else:
-        rows = db.all("SELECT test_id FROM opens WHERE group_id=? UNION SELECT b.test_id FROM subs b JOIN students s ON s.id=b.student_id "
-                      "WHERE s.group_id=? AND s.active=1", gid, gid)
-    return sorted((db.test(r["test_id"]) for r in rows), key=lambda t: (g.section(t), g.order(t["title"]), t["level"]))
+        rows = db.all("SELECT b.test_id FROM subs b JOIN students s ON s.id=b.student_id WHERE s.group_id=? AND s.active=1", gid)
+    ids = {r["test_id"] for r in [*rows, *db.opens(gid)]}
+    return sorted(filter(None, map(db.test, ids)), key=lambda t: (g.section(t), g.order(t["title"]), t["level"]))
 
 
 @dataclass
@@ -223,14 +233,13 @@ def one(db, st, t, tz, exams=None) -> One:
         out.mean = round(sum(got) / len(got))
     best = db.best(t, st["id"])
     if not best:
-        if end and end <= now:
-            can = {x["test_id"] for x in db.agenda(st, now)[0]}
-            out.item.state = "missed" if t["exam"] or t["id"] in can else "locked"
+        if end and end <= now or db.locked(t, st):
+            out.item.state = "missed" if end else "locked"
         return out
     sub, p = best
     m = g.marks(t, sub["answers"])
     ball, n = g.tally(t, m)
-    it = out.item = Item(title, "exam" if t["exam"] else "ok" if p >= g.PASS else "redo", p, db.history(t["id"], st["id"]),
+    it = out.item = Item(title, _state(t, p), p, db.history(t["id"], st["id"]),
                          bool(end and (sub["first_at"] or 0) > end))
     if t["exam"] and db.fully_closed(t["id"]):
         if t["id"] not in exams:
@@ -247,7 +256,7 @@ def one(db, st, t, tz, exams=None) -> One:
 
 
 def state(i: Item) -> str:
-    return "hali topshirmagan, muddati tugamagan" if i.state == "wait" else word(Item(i.title, i.state, i.pct, ball=i.ball))
+    return "hali topshirmagan" if i.state == "wait" else word(Item(i.title, i.state, i.pct, ball=i.ball))
 
 
 def one_text(s: One) -> str:
@@ -274,7 +283,7 @@ def one_image(s: One) -> bytes:
     y = _cells(d, y, cells)
     d.line((PAD, y, W - PAD, y), fill=INK, width=3)
     y += 20
-    col = {"ok": GREEN, "redo": AMBER, "missed": RED}.get(i.state, INK)
+    col = {"ok": GREEN, "redo": AMBER, "low": AMBER, "missed": RED}.get(i.state, INK)
     d.text((PAD, y), _wrap(d, state(i).capitalize(), _f(30, True), W - 2 * PAD, 1)[0], font=_f(30, True), fill=col)
     y += 50
     for line in s.lines:
@@ -293,6 +302,10 @@ class Group:
     period: str
     rows: list                      # o‘quvchilar, o‘rtachasi balanddan
     topics: list
+
+    @property
+    def road(self):
+        return any(s.road for s in self.rows)
 
     @property
     def avg(self):
@@ -315,7 +328,8 @@ def group(db, gid, days, tz) -> Group:
 def group_text(r: Group) -> str:
     out = [f"📈 <b>{e(r.name)}</b>, umumiy statistika", f"🗓 {r.period}", ""]
     out.append(f"O‘quvchilar: <b>{len(r.rows)}</b>" + (f", o‘rtacha natija: <b>{r.avg}%</b>" if r.avg is not None else ""))
-    out += [f"{i}. <b>{e(s.name)}</b>: " + (f"{s.avg}%, topshirdi {len(s.done)}/{len(s.items)}" if s.done else f"topshirmagan (0/{len(s.items)})" if s.items else "test bo‘lmagan")
+    out += [f"{i}. <b>{e(s.name)}</b>: " + (f"{s.avg}%, topshirdi {len(s.done)}/{len(s.items)}" if s.done else f"topshirmagan (0/{len(s.items)})" if s.items else "topshirmagan" if s.road else "test bo‘lmagan")
+            + (f", o‘tgan darslari {s.lessons}" if s.road else "")
             for i, s in enumerate(r.rows, 1)]
     weak = [f"• {e(n)}: {p}%" for n, p in r.topics if p < g.WEAK][:10]
     if weak:
@@ -331,14 +345,18 @@ def group_images(r: Group) -> list[bytes]:
         y = _head(d, r.name, r.period + (f", {k + 1}/{len(pages)}-sahifa" if len(pages) > 1 else ""))
         if not k:
             y = _cells(d, y, [("O‘rtacha natija", "–" if r.avg is None else f"{r.avg}%", GREY if r.avg is None else _color(r.avg)),
-                              ("O‘quvchilar", str(len(r.rows)), INK), ("Umuman topshirmagan", str(sum(bool(s.items) and not s.done for s in r.rows)), RED)])
+                              ("O‘quvchilar", str(len(r.rows)), INK), ("Umuman topshirmagan", str(sum(bool(s.items or s.road) and not s.done for s in r.rows)), RED)])
+        if r.road:
+            d.text((W - PAD - 300, y), "Darslar", font=_f(22), fill=GREY, anchor="ra")
         d.text((W - PAD - 150, y), "Topshirdi", font=_f(22), fill=GREY, anchor="ra")
         d.text((W - PAD, y), "O‘rtacha", font=_f(22), fill=GREY, anchor="ra")
         y += 34
         d.line((PAD, y, W - PAD, y), fill=INK, width=3)
         for i, s in enumerate(rows, k * 30 + 1):
             d.text((PAD, y + 12), str(i), font=_f(26), fill=GREY)
-            d.text((PAD + 60, y + 12), _wrap(d, s.name, _f(28), 600, 1)[0], font=_f(28), fill=INK)
+            d.text((PAD + 60, y + 12), _wrap(d, s.name, _f(28), 520, 1)[0], font=_f(28), fill=INK)
+            if s.road:
+                d.text((W - PAD - 300, y + 12), s.lessons, font=_f(26), fill=INK, anchor="ra")
             d.text((W - PAD - 150, y + 12), f"{len(s.done)}/{len(s.items)}", font=_f(26), fill=INK, anchor="ra")
             d.text((W - PAD, y + 12), "–" if s.avg is None else f"{s.avg}%", font=_f(28, True), fill=GREY if s.avg is None else _color(s.avg), anchor="ra")
             y += 58

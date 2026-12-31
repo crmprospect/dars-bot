@@ -47,7 +47,7 @@ class Exam:
 
 def build(db, test) -> Exam:
     people, marks, missing = [], [], []
-    opened = {o["group_id"] for o in db.all("SELECT group_id FROM opens WHERE test_id=?", test["id"])}
+    opened = {o["group_id"] for o in db.opens(tid=test["id"])}
     for grp in db.groups():
         for s in db.students(grp["id"]):
             sub = db.sub(test["id"], s["id"])

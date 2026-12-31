@@ -11,23 +11,24 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 ## Ustoz uchun
 1. Bir marta `/kalit ...` xabarini botga yuborasiz: `testlar/` dagi tayyor testlar yuklanadi, guruh bo‘lmasa bittasi o‘zi yaratiladi. Testlar hali hech kimga ko‘rinmaydi.
 2. O‘quvchi botga start bosib, bir marta telefon raqamini yuboradi, ism-familiyasini yozadi va guruhini tanlaydi (guruh bitta bo‘lsa yoki guruh havolasi bilan kirsa, tanlash so‘ralmaydi). Guruhni keyin faqat ustoz o‘zgartiradi: Guruhlar → O‘quvchilar → ism → «🔀 Boshqa guruhga o‘tkazish».
-3. **📝 Testlar** → bo‘lim (dars testlari, milliy sertifikat testi, MS test namunasi) → dars testida daraja → test → muddat → guruh → «🚀 Ochish». Bir nechtasini birdan ochish: «☑️ Bir nechtasini tanlash». Bir guruhning hamma testlari: **👥 Guruhlar** → guruh → «📝 Shu guruh testlari va natijalari». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
+3. **Dars testlari** doim ochiq va muddatsiz: o‘quvchi 81% olsa, keyingi dars testi o‘zi chiqadi, 1- va 2-daraja alohida navbat. Kim qaysi darsda: **👥 Guruhlar** → guruh → «📝 Shu guruh testlari va natijalari» → «📘 Dars testlari natijalari». «📣 O‘quvchilarga testlarini yuborish» (Testlar → Dars testlari) hammaga hozirgi testlari va yangi tugmalarini yuboradi.
+4. **Milliy sertifikat testi va MS namunasi**ni ustoz ochadi: **📝 Testlar** → bo‘lim → test → muddat → guruh → «🚀 Ochish». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
 **📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Guruhda ham, o‘quvchida ham bitta test bo‘yicha hisobot bor. Bot ota-onalarga o‘zi hech narsa yubormaydi.
 
 ## Yangi dars qo‘shish
-Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi, ochishni ustoz qiladi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
+Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi va navbati yetgan o‘quvchilarga xabar beradi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
 
 ## Qoidalar
-- O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 81% olinmaguncha aytilmaydi.
-- Muddat tugaganda navbati kelmagan (oldingi testdan o‘tmagan) o‘quvchi hisobotda alohida ro‘yxatda chiqadi, unga avval qaysi testdan o‘tishi aytiladi.
-- Natija 81% dan past bo‘lsa (`PASS`, `bot/grading.py`), test qayta ishlanadi, muddat tugagan bo‘lsa ham titul ochiq turadi. Eng yaxshi natija hisobga olinadi.
+- O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 81% olinmaguncha aytilmaydi; dars testida 81% olingach shu zahoti aytiladi.
+- Dars testlari navbati: har darajada 81% olinmagan birinchi dars chiqadi, keyingilari yopiq. Hamma, keyin qo‘shilgan o‘quvchi ham, 1-darsdan boshlaydi; avval 81% olingan darslar o‘tilgan hisoblanadi (`agenda`, `bot/db.py`).
+- Ustoz ochgan testlar bir-birini ham, darslarni ham to‘smaydi. Natija 81% dan past bo‘lsa (`PASS`, `bot/grading.py`), muddat ichida qayta ishlanadi, muddat tugagach yopiladi; ustoz muddatni uzaytirsa, yana ochiladi. Eng yaxshi natija hisobga olinadi.
 - Qayta urinishlar orasida kamida 1 soat o‘tadi (`RETRY_WAIT`, `bot/grading.py`): foizga qarab ketma-ket taxmin qilib bo‘lmaydi. Erta yuborilgani urinish hisoblanmaydi, javoblar titulda qoladi.
-- 81% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. «N-savol» testlari alohida qator, o‘z ichida shu qoida ishlaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
-- To‘g‘ri javoblar test hamma guruhda yakunlangan va hech kimda qayta ishlash qolmagandagina ko‘rsatiladi.
-- Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. Ustoz ochayotganda darajani tanlaydi, o‘quvchi faqat ochilganini ko‘radi. Ikkalasi ochilsa, avval 1-daraja, keyin 2-daraja ishlanadi; «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘shasi chiqadi.
+- «↩️ Ochishni bekor qilish» ustoz ochgan testni guruhdan qaytarib oladi.
+- To‘g‘ri javoblar MS namunasida test hamma guruhda yakunlangan va hamma 81% olgandagina, sertifikatda hamma guruh tugatgach ko‘rsatiladi. Dars testlarida ko‘rsatilmaydi: ular boshqalarga ochiq turadi.
+- Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘sha daraja chiqadi.
 - Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
@@ -44,7 +45,7 @@ Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
 
 ## Milliy sertifikat testi
 - «➕ Yangi test»da turi «Milliy sertifikat testi» qilib tanlanadi: 1–32 A–D, 33–35 A–F, 36–39 bitta yozma javob, 40–44 a va b javob (49 ta javob). Esse kirmaydi.
-- Hamma guruhga birdan ochiladi, bir marta topshiriladi, 81% qoidasi va qarz qo‘llanmaydi.
+- Hamma guruhga birdan ochiladi, bir marta topshiriladi, 81% qoidasi va qayta ishlash qo‘llanmaydi.
 - Oxirgi guruh tugagach hamma qatnashchi birga Rasch modelida, JMLE usulida hisoblanadi (`bot/rasch.py`): T = 50 + 10·(θ − o‘rtacha)/standart og‘ish, 0–75. A+ 70, A 65, B+ 60, B 55, C+ 50, C 46.
 - Muddatida yuborilib, botga kechikib yetgan javob qabul qilinadi (Telegram vaqtiga qaraladi) va natijalar qayta hisoblanadi.
 - Hisobot (`bot/exam.py`): ballar jadvali, savollar qiyinligi, darajalar soni, guruhlar o‘rtachasi, KR-20.

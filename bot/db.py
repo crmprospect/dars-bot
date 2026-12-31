@@ -206,12 +206,10 @@ class DB:
             return [t] if t else []
         return [self._test(r) for r in self.all("SELECT * FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
 
-    def applies(self, t, st):
-        """Test shu o‘quvchigami? Odatda guruhga ochilgan daraja hammaga. Ikkala daraja ham ochilgan bo‘lsa,
-        ustoz daraja belgilab qo‘ygan o‘quvchiga faqat o‘shasi."""
-        if not t["level"] or st["level"] in (0, t["level"]):
-            return True
-        return not any(x["level"] == st["level"] and self.open_(x["id"], st["group_id"]) for x in self.levels(t["id"]))
+    @staticmethod
+    def applies(t, st) -> bool:
+        """Test shu o‘quvchigami? Ustoz daraja belgilagan o‘quvchiga faqat o‘sha daraja, belgilanmaganiga ikkalasi."""
+        return not t["level"] or st["level"] in (0, t["level"])
 
     def missing(self, t, st):
         return self.applies(t, st) and not self.sub(t["id"], st["id"])
@@ -223,19 +221,25 @@ class DB:
             d[k] = json.loads(d[k])
         return d
 
+    # Dars testlari doim ochiq, ular opens jadvaliga bog‘liq emas (eski yozuvlari hisobga olinmaydi).
+    def opens(self, gid=0, tid=0):
+        """Ustoz ochgan testlar (sertifikat va MS namunasi): guruh yoki test bo‘yicha."""
+        return [o for o in self.all("SELECT o.*, t.title, t.level, t.exam FROM opens o JOIN tests t ON t.id=o.test_id "
+                                    "WHERE (?=0 OR o.group_id=?) AND (?=0 OR o.test_id=?)", gid, gid, tid, tid) if g.section(o) != "d"]
+
     def open_(self, tid, gid):
-        return self.one("SELECT * FROM opens WHERE test_id=? AND group_id=?", tid, gid)
+        return next(iter(self.opens(gid, tid)), None)
 
     def set_open(self, tid, gid, due):
         self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
                "DO UPDATE SET due=excluded.due, closed_at=NULL", tid, gid, due)
 
     def due_now(self, now):
-        return self.all("SELECT * FROM opens WHERE closed_at IS NULL AND due IS NOT NULL AND due<=?", now)
+        return [o for o in self.opens() if not o["closed_at"] and o["due"] and o["due"] <= now]
 
     def fully_closed(self, tid):
         """Test ochilgan barcha guruhlarda yakunlanganmi? (kalitni ko‘rsatish xavfsizmi)"""
-        return not self.one("SELECT 1 FROM opens WHERE test_id=? AND closed_at IS NULL", tid)
+        return all(o["closed_at"] for o in self.opens(tid=tid))
 
     def cancel(self, tid, gid):
         """Testni guruhdan qaytarib oladi (javoblar saqlanadi)."""
@@ -258,42 +262,44 @@ class DB:
         """Har urinish foizi, birinchisidan oxirgisigacha."""
         return [a["pct"] for a in self.attempts(tid, sid)]
 
-    def agenda(self, st, now):
-        """(o‘quvchi hozir ishlay oladigan testlar, qarzlar). Testlar dars va daraja tartibida ko‘riladi: 81% olinmagan
-        yoki muddatida topshirilmagan birinchi test qarz bo‘ladi, o‘sha qatordagi (darslar yoki savollar)
-        keyingi testlar shu o‘quvchiga ochilmaydi."""
-        rows = self.all("SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id WHERE o.group_id=?",
-                        st["group_id"])
-        out, debts = [], {}
-        for o in sorted(rows, key=lambda o: (g.order(o["title"]), o["level"], o["test_id"])):
-            t, ser = self.test(o["test_id"]), g.series(o["title"])
-            if t["exam"]:       # bir marta, muddatida; qarz bo‘lmaydi va qarz sabab yopilmaydi
-                end = o["due"] or o["closed_at"]        # muddatgacha yuborilib, kechikib yetgan javob ham qabul qilinadi
-                if not (end and end <= now or self.sub(t["id"], st["id"])):
-                    out.append({**dict(o), "over": False, "pct": None})
-                continue
-            if ser in debts or not self.applies(t, st):
-                continue
-            best = self.best(t, st["id"])
-            if best and best[1] >= g.PASS:
-                continue
-            end = o["closed_at"] or o["due"]
-            over = bool(end and end <= now)
-            if not best and over and end < st["joined"]:
-                continue                # o‘quvchi qo‘shilishidan oldin tugagan test
-            out.append({**dict(o), "over": over, "pct": best[1] if best else None})
-            if best or over:
-                debts[ser] = out[-1]
-        return out, list(debts.values())
+    def lessons(self):
+        """Dars testlari, dars va daraja tartibida."""
+        return sorted((t for t in self.tests() if g.section(t) == "d"), key=lambda t: (g.order(t["title"]), t["level"], t["id"]))
 
-    def locked(self, t, st, now=None):
-        """Test shu o‘quvchiga hali ochilmaganmi? Uni to‘sib turgan qarz (test) yoki None."""
-        if t["exam"] or self.sub(t["id"], st["id"]) or not self.open_(t["id"], st["group_id"]):
+    def agenda(self, st, now) -> list[dict]:
+        """O‘quvchi hozir ishlay oladigan testlar; again — qayta yuborish ochiladigan vaqt.
+        Dars testlari doim ochiq va muddatsiz: har darajaning o‘z navbati bor, undan 81% olinmagan birinchi dars chiqadi.
+        Qolganini ustoz guruhga ochadi: navbatsiz, muddatigacha. MS namunasi 81% olinguncha, sertifikat bir marta."""
+        out, busy = [], set()
+        for t in self.lessons():
+            if t["level"] in busy or not self.applies(t, st) or self.passed(t, st["id"]):
+                continue
+            busy.add(t["level"])
+            out.append((t, None))
+        for o in sorted(self.opens(st["group_id"]), key=lambda o: (g.order(o["title"]), o["test_id"])):
+            t, end = self.test(o["test_id"]), o["due"] or o["closed_at"]    # muddatgacha yuborilib, kechikib yetgan javob ham o‘tadi
+            if not (end and end <= now or self.passed(t, st["id"])):
+                out.append((t, o["due"]))
+        return [{"test_id": t["id"], "title": t["title"], "level": t["level"], "exam": t["exam"], "due": due,
+                 "again": self.retry_at(t["id"], st["id"]), "pct": b[1] if (b := self.best(t, st["id"])) else None} for t, due in out]
+
+    def locked(self, t, st):
+        """Dars testining navbati kelmagan bo‘lsa, uni to‘sib turgan dars; aks holda None."""
+        if g.section(t) != "d" or not self.applies(t, st) or self.passed(t, st["id"]):
             return None
-        items, debts = self.agenda(st, now or time.time())
-        if any(o["test_id"] == t["id"] for o in items):
-            return None
-        return next((d for d in debts if g.series(d["title"]) == g.series(t["title"])), None)
+        now = next(x for x in self.lessons() if x["level"] == t["level"] and not self.passed(x, st["id"]))
+        return None if now["id"] == t["id"] else now
+
+    def progress(self, st) -> list[tuple[int, int, int]]:
+        """Dars testlari bo‘yicha yurgan yo‘li: [(daraja, o‘tgan darslari, hamma darslar)]"""
+        ts = [t for t in self.lessons() if self.applies(t, st)]
+        return [(lv, sum(self.passed(t, st["id"]) for t in ts if t["level"] == lv), sum(t["level"] == lv for t in ts))
+                for lv in sorted({t["level"] for t in ts}, key=lambda n: n or 9)]
+
+    def passed_count(self, tid, gid=0) -> int:
+        """Testdan 81% olgan o‘quvchilar soni."""
+        return self.one("SELECT COUNT(DISTINCT s.id) n FROM attempts a JOIN students s ON s.id=a.student_id WHERE a.test_id=? AND a.pct>=? "
+                        "AND s.active=1 AND (?=0 OR s.group_id=?)", tid, g.PASS, gid, gid)["n"]
 
     # ---- javoblar
     def sub(self, tid, sid):

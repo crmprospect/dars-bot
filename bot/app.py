@@ -33,7 +33,7 @@ class App:
         self.cfg, self.db, self.bot = cfg, db, bot
         self.username = ""
         self.tasks = set()
-        self.picked = {}        # ustoz bir nechta dars belgilayotganda: (ustoz, guruh) -> darslar
+        self.picked = {}        # ustoz bir nechta test belgilayotganda: (ustoz, bo‘lim, daraja) -> testlar
         self.plan = {}          # ustoz test ochayotganda: ustoz -> {n, tids, due, gids}
         self.backup_at = 0      # keyingi zaxira urinishi vaqti
         self.late = {}          # muddatida yuborilib, natijalardan keyin yetgan sertifikat javoblari: test -> (vaqt, o‘quvchilar)
@@ -85,7 +85,7 @@ class App:
         return self.cfg.web_url + "index.html?" + urlencode({
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
             "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, "m": g.PASS, **({"x": 1} if test["exam"] else {}),
-            **({"r": int(at)} if student and not test["exam"] and (at := self.db.retry_at(test["id"], student["id"])) > time.time() else {})})
+            **({"r": int(at)} if student and (at := self.db.retry_at(test["id"], student["id"])) > time.time() else {})})
 
     def menu(self, tg_id, lesson=None):
         rows, retry = [], ()
@@ -93,11 +93,11 @@ class App:
         admin = tg_id in self.cfg.admins
         if admin:       # ustoz istalgan titulni ochib ko‘ra oladi
             ls = self.lessons()
-            live = {o["test_id"] for o in self.db.all("SELECT DISTINCT test_id FROM opens WHERE closed_at IS NULL")}
+            live = {o["test_id"] for o in self.db.opens() if not o["closed_at"]}
             tests = self.db.levels(lesson) if lesson else \
                 [t for x in ([x for x in ls if x[0]["id"] in live] or ls[-1:])[:5] for t in x]
         elif st:
-            items = self.db.agenda(st, time.time())[0][:20]
+            items = self.db.agenda(st, time.time())[:20]
             tests, retry = [self.db.test(o["test_id"]) for o in items], {o["test_id"] for o in items if o["pct"] is not None}
         else:
             tests = []
@@ -128,26 +128,33 @@ class App:
                 sorted(out.items(), key=lambda i: g.order(i[0][0]), reverse=True)]
 
     def pending_text(self, st):
-        items, debts = self.db.agenda(st, time.time())
+        items, road = self.db.agenda(st, time.time()), self.db.progress(st)
+        out, given = [], [o for o in items if g.section(o) != "d"]
+        if road:
+            lines = []
+            for o in items:
+                if g.section(o) == "d":
+                    lines.append(f"• <b>{e(g.name(o))}</b>" + self._again(o))
+            lines += [f"• 🎉 {f'{lv}-daraja: ' if lv else ''}hamma darsdan o‘tdingiz" for lv, a, n in road if a == n]
+            out.append("📘 <b>Dars testlari</b> (doim ochiq, muddatsiz)\n" + "\n".join(lines)
+                       + (f"\n{g.PASS}% olsangiz, keyingi dars testi ochiladi." if any(a < n for _, a, n in road) else ""))
+        if given:
+            out.append("⏰ <b>Ustoz ochgan testlar</b>\n" + "\n".join(
+                f"• <b>{e(g.name(o))}</b>: " + (f"{self.fmt(o['due'])} gacha" if o["due"] else "muddatsiz") + self._again(o) for o in given))
         if not items:
-            return "Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."
-        lines = []
-        for o in items:
-            if o["pct"] is not None:
-                s = f"🔁 qayta ishlash majburiy, natijangiz {o['pct']}%"
-                at = self.db.retry_at(o["test_id"], st["id"])
-                if at > time.time():
-                    s += f". Soat {self.hour(at)} dan keyin yuborasiz"
-            elif o["over"]:
-                s = "❗️ muddati o‘tgan, topshirish majburiy"
-            else:
-                s = f"{self.fmt(o['due'])} gacha" if o["due"] else "muddat hali qo‘yilmagan"
-            lines.append(f"• <b>{e(g.name(o))}</b>: {s}")
-        out = "Testlaringiz:\n" + "\n".join(lines)
-        for d in debts:
-            out += f"\n\n🔒 «{e(g.name(d))}»dan kamida {g.PASS}% olmaguningizcha keyingi testlar ochilmaydi."
-        out += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
-        return out
+            return "\n\n".join(out + ["Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."])
+        return "\n\n".join(out + ["Titulni ochish uchun pastdagi tugmani bosing."])
+
+    def _again(self, o) -> str:
+        """Qayta ishlanadigan testning izohi."""
+        if o["pct"] is None:
+            return ""
+        s, at = f", 🔁 natijangiz {o['pct']}%", o["again"]
+        if at <= time.time():
+            return s + ", qayta ishlang"
+        if o["due"] and at >= o["due"]:
+            return s + ", muddat tugaguncha qayta ishlash vaqti qolmadi"
+        return s + f", soat {self.hour(at)} dan keyin qayta yuborasiz"
 
     # ---- yuborish
     async def send(self, chat_id, text, **kw):
@@ -161,31 +168,36 @@ class App:
                 return None
 
     async def announce(self, tids, gid):
-        """Guruhga ochilgan darslar yoki yangi muddat haqida har o‘quvchiga bitta xabar."""
+        """Guruhga ochilgan testlar yoki yangi muddat haqida har o‘quvchiga bitta xabar."""
+        rows = [(t, o) for tid in tids if (t := self.db.test(tid)) and (o := self.db.open_(tid, gid))]
         for s in self.db.students(gid):
-            if not s["tg_id"]:
-                continue
-            items, debts = self.db.agenda(s, time.time())
-            can, lines, locked = {o["test_id"] for o in items}, [], set()
-            for tid in tids:
-                t, o = self.db.test(tid), self.db.open_(tid, gid)
-                if not t or not o or not self.db.applies(t, s) or self.db.passed(t, s["id"]):
-                    continue
-                lock = tid not in can
-                if lock:
-                    locked.add(g.series(t["title"]))
-                lines.append(f"{'🔒' if lock else '📝'} <b>{e(g.name(t))}</b>: "
-                             + (f"<b>{self.fmt(o['due'])}</b> gacha" if o["due"] else "muddat hali qo‘yilmagan"))
-            if not lines:
-                continue
-            text = "Test ochildi:\n" + "\n".join(lines)
-            need = [f"«{e(g.name(d))}»" for d in debts if g.series(d["title"]) in locked]
-            if need:
-                text += f"\n\n🔒 belgisi borlari siz uchun yopiq: avval {', '.join(need)}dan kamida {g.PASS}% oling."
-            if any(x[0] != "🔒" for x in lines):
-                text += "\n\nTitulni ochish uchun pastdagi tugmani bosing."
-            await self.send(s["tg_id"], text, reply_markup=self.menu(s["tg_id"]))
+            lines = [f"📝 <b>{e(g.name(t))}</b>: " + (f"<b>{self.fmt(o['due'])}</b> gacha" if o["due"] else "muddatsiz")
+                     for t, o in rows if not self.db.passed(t, s["id"])]
+            if s["tg_id"] and lines:
+                await self.send(s["tg_id"], "Test ochildi:\n" + "\n".join(lines) + "\n\nTitulni ochish uchun pastdagi tugmani bosing.",
+                                reply_markup=self.menu(s["tg_id"]))
+                await asyncio.sleep(0.05)
+
+    async def new_lessons(self, tids):
+        """Yangi dars testi qo‘shildi: navbati shu darsga yetgan o‘quvchilarga xabar."""
+        for s in self.reachable():
+            new = [o for o in self.db.agenda(s, time.time()) if o["test_id"] in tids]
+            if new:
+                await self.send(s["tg_id"], "📘 Yangi dars testi: " + ", ".join(f"<b>{e(g.name(o))}</b>" for o in new)
+                                + "\n\nTitulni ochish uchun pastdagi tugmani bosing.", reply_markup=self.menu(s["tg_id"]))
+                await asyncio.sleep(0.05)
+
+    def reachable(self) -> list:
+        """Botga ulangan hamma o‘quvchi."""
+        return [s for x in self.db.groups() for s in self.db.students(x["id"]) if s["tg_id"]]
+
+    async def send_agendas(self, chat_id):
+        """Har o‘quvchiga hozirgi testlari va yangi tugmalari (ustoz bosganda)."""
+        n = 0
+        for s in self.reachable():
+            n += bool(await self.send(s["tg_id"], self.pending_text(s), reply_markup=self.menu(s["tg_id"])))
             await asyncio.sleep(0.05)
+        await self.send(chat_id, f"✅ {n} ta o‘quvchiga testlari yuborildi.")
 
     async def send_report(self, chat_id, tid, gid):
         reps = [report.build(self.db, self.db.test(tid), gid)]
@@ -256,21 +268,16 @@ class App:
         # to‘g‘ri javoblar faqat hech kimda qayta ishlash qolmaganda ko‘rsatiladi
         show_key = self.key_safe(t)
         for s in self.db.students(gid):
-            if not s["tg_id"] or not self.db.applies(t, s):
+            if not s["tg_id"]:
                 continue
             title, best = f"🔒 <b>{e(g.name(t))}</b>", self.db.best(t, s["id"])
             if best and best[1] >= g.PASS:
                 text = self.personal(t, best[0]["answers"], show_key)
             elif best:
-                text = (f"{title} muddati tugadi. Natijangiz {best[1]}%, {g.PASS}% kerak edi.\n"
-                        f"🔁 Qayta ishlashingiz shart: titul siz uchun ochiq. {g.PASS}% olmaguningizcha keyingi test ochilmaydi.\n\n"
+                text = (f"{title} muddati tugadi. Eng yaxshi natijangiz {best[1]}%, {g.PASS}% kerak edi.\n\n"
                         + self.diagnosis(t, g.by_topic(t, g.marks(t, best[0]["answers"]))))
-            elif debt := self.db.locked(t, s):
-                text = (f"{title} muddati tugadi. Bu test siz uchun hali ochilmagan: avval «{e(g.name(debt))}»dan kamida {g.PASS}% oling, "
-                        "keyin u ochiladi.")
             else:
-                text = (f"{title} muddati tugadi, siz topshirmadingiz.\n❗️ Baribir topshirishingiz shart: titul siz uchun ochiq. "
-                        f"{g.PASS}% olmaguningizcha keyingi test ochilmaydi.")
+                text = f"{title} muddati tugadi, siz topshirmadingiz."
             for p in report.split(text):
                 await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
             await asyncio.sleep(0.05)
@@ -301,7 +308,7 @@ class App:
         for a in self.cfg.admins:
             await self.send(a, f"🎓 {title}: {why}. Quyidagi natijalarni guruhga yo‘naltirishingiz mumkin.")
             await self.send_exam(a, x)
-        for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", tid):
+        for o in self.db.opens(tid=tid):
             for s in self.db.students(o["group_id"]):
                 if not s["tg_id"]:
                     continue
@@ -334,7 +341,7 @@ class App:
                         await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
 
     def key_safe(self, t):
-        gids = [o["group_id"] for o in self.db.all("SELECT group_id FROM opens WHERE test_id=?", t["id"])]
+        gids = [o["group_id"] for o in self.db.opens(tid=t["id"])]
         return self.db.fully_closed(t["id"]) and all(
             self.db.passed(t, s["id"]) for x in gids for s in self.db.students(x) if self.db.applies(t, s))
 
@@ -361,7 +368,8 @@ class App:
             if t["exam"]:
                 x = exam.build(self.db, t) if self.db.fully_closed(t["id"]) else None
                 out.append(f"🎓 <b>{e(g.name(t))}</b>\n" + (exam.personal(x, st["id"]) if x and x.of(st["id"]) else
-                           "Sertifikat balli test tugagach chiqadi.") + "\n\n" + self.diagnosis(t, at[-1]["topics"]))
+                           "Sertifikat balli test tugagach chiqadi.")
+                           + "\n\n" + self.diagnosis(t, at[-1]["topics"]))
                 continue
             out.append(f"📝 <b>{e(g.name(t))}</b>\n{g.path([a['pct'] for a in at])}\n\n"
                        + self.diagnosis(t, at[-1]["topics"], at[-2]["topics"] if len(at) > 1 else ()))
@@ -398,7 +406,7 @@ class App:
                 continue
             del self.relevel[sid]
             s = self.db.student(sid)
-            if s["tg_id"] and s["level"] != old and self.db.agenda(s, time.time())[0]:
+            if s["tg_id"] and s["level"] != old and self.db.agenda(s, time.time()):
                 await self.send(s["tg_id"], "Testlaringiz yangilandi.\n" + self.pending_text(s), reply_markup=self.menu(s["tg_id"]))
 
     async def backup(self, force=False) -> bool:

@@ -8,7 +8,7 @@ import unicodedata
 
 LETTERS = {"4": "ABCD", "6": "ABCDEF", "m": "ABCDEF"}
 PARTS = {"p": ("a", "b"), "m": (" (33)", " (34)", " (35)")}      # bitta savol ichidagi qatorlar
-PASS = 81          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
+PASS = 81          # shu foizdan past bo‘lsa test qayta ishlanadi; dars testida keyingi dars ochilmaydi
 RETRY_WAIT = 3600   # qayta urinishlar orasidagi eng kam vaqt, soniya: foizga qarab taxmin qilib bo‘lmasin
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
 MAX_Q = 400
@@ -141,11 +141,6 @@ def order(title) -> tuple:
     """Avval darslar, keyin savollar; «2-dars» «10-dars»dan oldin turadi."""
     m = re.match(r"\s*(\d+)\s*-\s*(\w+)", title)
     return (0 if m[2] == "dars" else 1, m[2], int(m[1]), title) if m else (2, "", 0, title)
-
-
-def series(title) -> tuple:
-    """«N-dars» va «N-savol» testlari alohida qator: biridagi qarz ikkinchisini yopmaydi."""
-    return order(title)[:2]
 
 
 def section(t) -> str:

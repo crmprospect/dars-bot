@@ -29,7 +29,7 @@ class Report:
     total: int
     rows: list = field(default_factory=list)      # topshirganlar, yuqoridan pastga
     missing: list = field(default_factory=list)
-    locked: list = field(default_factory=list)    # navbati kelmaganlar: oldingi testdan o‘tmagan
+    locked: list = field(default_factory=list)    # navbati kelmaganlar: oldingi darsdan o‘tmagan
     topics: list = field(default_factory=list)    # guruh bo‘yicha (mavzu, foiz)
     hard: list = field(default_factory=list)      # (savol, to‘g‘ri yechganlar foizi)
     has_topics: bool = False
@@ -99,7 +99,7 @@ def text(r: Report) -> str:
     if r.missing:
         out += ["", f"❌ <b>Yubormaganlar ({len(r.missing)}):</b>"] + [f"• {e(n)}" for n in r.missing]
     if r.locked:
-        out += ["", f"🔒 <b>Navbati kelmaganlar ({len(r.locked)}), avval oldingi testdan {g.PASS}% olishi kerak:</b>"] + [f"• {e(n)}" for n in r.locked]
+        out += ["", f"🔒 <b>Navbati kelmaganlar ({len(r.locked)}), avval oldingi darsdan {g.PASS}% olishi kerak:</b>"] + [f"• {e(n)}" for n in r.locked]
     low = [t for t in r.topics if t[1] < g.WEAK]
     if low:
         out += ["", "📌 <b>Guruh qayta ko‘rishi kerak:</b>"] + [f"• {e(n)}: {p}%" for n, p in low]
