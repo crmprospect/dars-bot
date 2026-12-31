@@ -52,7 +52,8 @@ class Student:
 
     @property
     def avg(self):
-        return round(sum(i.pct for i in self.done) / len(self.done)) if self.done else None
+        """Ishlangan testlar o‘rtachasi; matnlar qatorida har matn bitta test bo‘lib sanaladi."""
+        return round(sum(i.pct * i.n for i in self.done) / sum(i.n for i in self.done)) if self.done else None
 
     @property
     def passed(self):

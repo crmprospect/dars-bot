@@ -1057,6 +1057,7 @@ def test_student_picture_counts_only_done_tests(tmp_path):
         out = await env.say(10, data={"k": "ans", "t": first, "a": ["A", "A", "B"]})
         assert [type(m).__name__ for m in out] == ["SendPhoto"] and "Diqqat" in text(out)
         s, left = progress.student(db, st(), 0, tz), progress.todo(db, st(), tz)
+        assert progress.Student(1, "", "", "", [progress.Item("", "ok", 60), progress.Item("", "matn", 90, n=3)], []).avg == 82
         assert s.avg == 66 and s.topics == [("Imlo", 0), ("Fonetika", 100)]     # ishlanmagani foizni tushirmaydi
         assert left[0] == ("Dars testlari", "2 ta", "avval qayta ishlang: 1-dars testi") and left[1][0] == "2-namuna" and "gacha ochiq" in left[1][2] and len(left) == 2
         db.x("UPDATE students SET joined=0")
