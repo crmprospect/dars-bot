@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from . import grading as g
-from . import health, matn, seed
+from . import health, matn, parents, seed
 from .app import MARK, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
@@ -41,6 +41,10 @@ async def start(m: Message, command: CommandObject, state: FSMContext, app: App)
     await state.clear()
     st = app.db.by_tg(m.from_user.id)
     grp = app.db.group_by_code(command.args)
+    if (command.args or "").startswith("p_"):
+        return await parents.join(m, command.args[2:], app)
+    if not st and not grp and app.db.children(m.from_user.id):
+        return await m.answer(parents.about(app, m.from_user.id), reply_markup=parents.WEEK)
     if st:
         note = "Guruhni faqat ustoz o‘zgartiradi.\n\n" if grp and grp["id"] != st["group_id"] else ""
         return await m.answer(note + app.pending_text(st), reply_markup=app.menu(m.from_user.id))
@@ -90,6 +94,7 @@ async def next_step(m, tg, app):
     same = next((s for s in app.db.students(grp["id"]) if not s["tg_id"] and sorted(g.norm(s["name"]).split()) == key), None)
     if back:
         if same and not app.db.one("SELECT 1 FROM subs WHERE student_id=?", same["id"]):
+            app.db.x("UPDATE OR IGNORE parents SET student_id=? WHERE student_id=?", back["id"], same["id"])
             app.db.x("DELETE FROM students WHERE id=?", same["id"])     # ro‘yxatdagi bo‘sh nusxasi ikkilanmasin
         app.db.x("UPDATE students SET active=1, tg_id=?, phone=?, name=?, group_id=?, joined=? WHERE id=?",
                  tg, j["phone"], j["name"], grp["id"], time.time(), back["id"])
@@ -269,6 +274,7 @@ async def submit(m: Message, d, app: App):
                                 f"Natija: <b>{g.num(ball)}/{n}</b> ({p}%). Sertifikat balli bir necha daqiqada keladi.")
         out = "✅ " + out + MARK + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
             + (f" (sizning guruhingizda {app.fmt(due)})." if due else ".")
+        app.spawn(parents.tell(app, st, test, answers, prev))
         return await app.send_result(st, test, answers, out, prev)
     again = app.db.retry_at(test["id"], st["id"])
     if ok:
@@ -285,6 +291,7 @@ async def submit(m: Message, d, app: App):
     if ok:
         out += "\n\n🎉 Test siz uchun tugadi.\n\n" + app.pending_text(st)
     await app.send_result(st, test, answers, out, prev)
+    app.spawn(parents.tell(app, st, test, answers, prev))
     group, o = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)], app.db.open_(test["id"], st["group_id"])
     if ok and not (o and o["closed_at"]) and all(app.db.passed(test, s["id"]) for s in group):
         k = f"{test['id']}:{st['group_id']}"
@@ -303,6 +310,8 @@ async def join_name(m: Message, app: App):
     if admin and m.text in (B_TESTS, B_GROUPS, B_REPORT, OLD_TESTS):
         app.db.drop(f"join:{uid}")
         raise SkipHandler       # ustoz menyuni bosdi: ism emas
+    if not j and app.db.children(uid):      # ota-ona yozdi: undan ro‘yxatdan o‘tish so‘ralmaydi
+        return await m.answer(parents.about(app, uid), reply_markup=parents.WEEK)
     if j.get("phone") and not j.get("name"):
         name = " ".join(m.text.split())
         if name in (B_TESTS, B_GROUPS, B_STATS, B_REPORT, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:

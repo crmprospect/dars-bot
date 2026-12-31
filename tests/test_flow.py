@@ -84,8 +84,8 @@ class Env:
 
 
 def ENVDP(app):
-    from bot import admin, matn, student
-    for r in (matn.r, admin.r, student.r):
+    from bot import admin, matn, parents, student
+    for r in (parents.r, parents.own, matn.r, admin.r, student.r):
         r._parent_router = None
     return dispatcher(app)
 
@@ -1112,4 +1112,74 @@ def test_reading_text_on_page(tmp_path):
         assert "saqlanmadi" in text(await send(ADMIN, "ABCDB", i2, p=1)) and not env.db.all("SELECT 1 FROM subs WHERE test_id=?", i2)
         await send(10, "BBBBB", i2, p=1)
         assert env.db.history(i2, 1) == [20]
+    run(go())
+
+
+def test_parents_get_results(tmp_path):
+    """Ota-ona bir kishilik havola bilan ulanadi, faqat o‘z farzandining natijasi va haftalik hisobotini oladi."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        db, tz = env.db, env.app.cfg.tz
+        from bot import parents
+        three = (["4"] * 3, ["A"] * 3, [[1, 2, "Fonetika"], [3, 3, "Imlo"]])
+        for n in (1, 2):
+            db.add_test(f"{n}-dars testi", *three)
+        t1, t2 = (t["id"] for t in db.lessons())
+        kinds = lambda out, uid: [type(m).__name__ for m in out if getattr(m, "chat_id", 0) == uid]  # noqa: E731
+
+        async def new(sid):
+            assert "Hali hech kim" in text([m for m in await env.tap(ADMIN, f"ota:{sid}")]) or db.parents(sid)
+            msg = text(await env.tap(ADMIN, f"otn:{sid}"))
+            return "/start " + msg.split("?start=")[1].split()[0]
+        link = await new(1)
+        assert "ishlatilmaydi" in text(await env.say(ADMIN, link)) and not db.parents(1)       # ustoz bosib ko‘rsa, sarflanmaydi
+        out = await env.say(50, link)
+        assert "Ulandingiz" in text(out, 50) and "Aliyev Vali" in text(out, 50) and "ota-ona bo‘lib ulandi" in text(out, ADMIN)
+        assert "ishlatilgan" in text(await env.say(51, link)) and "Ulandingiz" in text(await env.say(50, link)) and len(db.parents(1)) == 1
+        assert "ishlatilgan" in text(await env.say(51, "/start p_yolgon"))
+        # ota-onadan ro‘yxatdan o‘tish so‘ralmaydi, begona odamdan so‘raladi
+        for x in ("/start", "salom"):
+            assert "natijalarini olasiz" in text(await env.say(50, x))
+        assert "ro‘yxatdan" in text(await env.say(51, "/start"))
+        # har urinish: o‘quvchiga ham, ota-onaga ham bittadan rasm; boshqa o‘quvchiniki kelmaydi
+        out = await env.say(10, data={"k": "ans", "t": t1, "a": ["A", "A", "B"]})
+        assert kinds(out, 50) == ["SendPhoto"] and "2/3" in text(out, 50) and "qayta ishlashi lozim" in text(out, 50) and kinds(out, 10) == ["SendPhoto"]
+        assert "o‘zlashtirdi" in text(await env.say(10, data={"k": "ans", "t": t1, "a": ["A", "A", "A"]}), 50)
+        assert not kinds(await env.say(11, data={"k": "ans", "t": t1, "a": ["A", "A", "A"]}), 50)
+        # matnli test: qisqa xabar
+        from bot import matn
+        matn.load(env.app, [reading_test(1)])
+        rid = next(t["id"] for t in db.tests() if t["body"])
+        out = await env.say(10, data={"k": "ans", "t": rid, "a": list("ABCDA")})
+        assert kinds(out, 50) == ["SendMessage"] and "5/5" in text(out, 50)
+        # o‘quvchi ota-ona Telegramidan ro‘yxatdan o‘tgan: test natijasi ikki marta bormaydi, haftalik boradi
+        out = await env.say(11, await new(2))
+        assert "ro‘yxatdan o‘tgan Telegramning o‘zi" in text(out, ADMIN)
+        assert kinds(await env.say(11, data={"k": "ans", "t": t2, "a": ["A", "A", "A"]}), 11) == ["SendPhoto"]
+        # haftalik: faqat yakshanba 19:00 dan keyin, bir marta
+        sunday = dt.datetime(2027, 1, 3, 19, 0, tzinfo=tz)
+        assert sunday.weekday() == 6
+        for bad in (sunday - dt.timedelta(hours=1), sunday - dt.timedelta(days=1)):
+            assert not await parents.weekly(env.app, bad)
+        k = len(env.s.sent)
+        assert await parents.weekly(env.app, sunday) and not await parents.weekly(env.app, sunday + dt.timedelta(hours=1))
+        out = env.s.sent[k:]
+        assert kinds(out, 50) == ["SendPhoto"] and "Aliyev Vali" in text(out, 50) and "Karimova" not in text(out, 50) and kinds(out, 11) == ["SendPhoto"] and "2 ta ota-onaga" in text(out, ADMIN)
+        assert kinds(await env.tap(50, "week"), 50) == ["SendPhoto"] and not kinds(await env.tap(51, "week"), 51)
+        # begona odam ustoz tugmalarini bosa olmaydi
+        pid = db.parents(1)[0]["id"]
+        await env.tap(50, f"otdd:{pid}")
+        await env.tap(51, "otn:1")
+        assert len(db.parents(1)) == 1
+        # guruh bo‘yicha: ulanmaganlarning har biriga alohida havola
+        assert "Ulangan: 2/3" in text(await env.tap(ADMIN, "otg:1"))
+        out = text(await env.tap(ADMIN, "otga:1"))
+        assert out.count("?start=p_") == 1 and "Sobirov Anvar" in out
+        # uzilgach hech narsa bormaydi
+        assert "Uzilsinmi" in text(await env.tap(ADMIN, f"otd:{pid}"))
+        await env.tap(ADMIN, f"otdd:{pid}")
+        assert not kinds(await env.say(10, data={"k": "ans", "t": t2, "a": ["A", "A", "A"]}), 50) and "ro‘yxatdan" in text(await env.say(50, "/start"))
+        db.remove(2)
+        assert not db.parents()
     run(go())

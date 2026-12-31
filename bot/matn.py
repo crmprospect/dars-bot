@@ -235,7 +235,9 @@ def trial(t, a) -> str:
 
 def accept(app, st, t, a, at) -> str:
     """Javobni saqlaydi va o‘quvchiga aytiladigan natijani qaytaradi."""
+    from . import parents       # admin moduli shu faylga tayanadi: aylanma bog‘lanish bo‘lmasin
     app.db.add_sub(t, st["id"], a, at)
+    app.spawn(parents.tell(app, st, t, a))
     n, wrong = score(t, a)
     head = f"<b>{e(t['title'])}</b>: {n}/{len(a)} to‘g‘ri"
     if app.db.passed(t, st["id"]):

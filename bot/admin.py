@@ -61,6 +61,7 @@ def group_view(app, gid):
             f"O‘quvchilar uchun havola:\n{app.link(grp)}")
     return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")],
                      [("📝 Shu guruh testlari va natijalari", f"tg:{gid}")],
+                     [("👨‍👩‍👧 Ota-onalarni ulash", f"otg:{gid}")] if st else [],
                      [("🎚 Darajalar", f"lv:{gid}"), ("✏️ Guruh nomi", f"gn:{gid}")],
                      [(f"🚩 Yangi o‘quvchi {grp['start']}-darsdan boshlaydi", f"gf:{gid}")] if app.db.lessons() else [],
                      [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")])
@@ -165,6 +166,7 @@ async def student_page(c, app, sid, toast=None):
     res = "".join(f"\n• {e(g.name(t))}: {' → '.join(f'{p}%' for p in h[-8:])}" for t, h in done[-30:])
     await show(c, f"👤 <b>{e(s['name'])}</b>\nGuruhi: {e(app.db.group(s['group_id'])['name'])}\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
         [("📊 Ota-onasi uchun hisobot", f"ru:{s['id']}")],
+        [(f"👨‍👩‍👧 Ota-onasi: {len(app.db.parents(s['id'])) or 'ulanmagan'}", f"ota:{s['id']}")] if s["active"] else [],
         [(f"🚩 {s['start']}-darsdan boshlaydi", f"ss:{s['id']}")] if app.db.lessons() else [],
         [("🔀 Boshqa guruhga o‘tkazish", f"sm:{s['id']}")] if len(app.db.groups()) > 1 else [],
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],

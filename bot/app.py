@@ -228,7 +228,7 @@ class App:
     async def send_student(self, chat_id, st, days, cache=None):
         """O‘quvchining alohida varaqasi: ustoz uni ota-onaga yo‘naltiradi."""
         s = progress.student(self.db, st, days, self.cfg.tz, cache)
-        await self._sheet(chat_id, progress.summary(s), s.items and await asyncio.to_thread(progress.image, s))
+        return await self._sheet(chat_id, progress.summary(s), s.items and await asyncio.to_thread(progress.image, s))
 
     async def send_one(self, chat_id, st, t, cache=None):
         """O‘quvchining bitta test bo‘yicha varaqasi."""
@@ -359,6 +359,8 @@ class App:
                 else:
                     await self.send(s["tg_id"], f"🔒 {title} yakunlandi, siz topshirmadingiz.", reply_markup=self.menu(s["tg_id"]))
                 await asyncio.sleep(0.05)
+        from . import parents
+        await parents.tell_exam(self, t, [i["student_id"] for i in self.db.all("SELECT student_id FROM subs WHERE test_id=?", tid)])
 
     async def flush_late(self, wait=60):
         """Kechikib yetgan sertifikat javoblari qo‘shilgach, natija bir marta qayta hisoblanib, ustozga yuboriladi."""
@@ -486,6 +488,8 @@ class App:
                 await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
         for tid, gids in exams.items():
             await self.finish_exam(tid, gids, "muddat tugadi")
+        from . import parents
+        self.spawn(parents.weekly(self))
         await self.backup()
 
     async def scheduler(self):

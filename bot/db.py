@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS attempts(
   student_id INTEGER NOT NULL REFERENCES students(id), at REAL NOT NULL, pct INTEGER NOT NULL, topics TEXT NOT NULL,
   answers TEXT);                       -- kalit tuzatilsa, urinish qayta hisoblanadi; eski urinishlarda NULL
 CREATE INDEX IF NOT EXISTS attempts_i ON attempts(test_id, student_id);
+-- ota-ona: havola (code) bosilgach tg_id yoziladi va havola boshqa ishlamaydi
+CREATE TABLE IF NOT EXISTS parents(
+  id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE, created REAL NOT NULL, tg_id INTEGER, name TEXT, UNIQUE(student_id, tg_id));
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
@@ -152,6 +156,30 @@ class DB:
         """Avval chiqarilgan shu o‘quvchi (Telegrami yoki raqami bo‘yicha), natijasi bori birinchi."""
         return self.one("SELECT s.* FROM students s WHERE active=0 AND tg_id IS NULL AND (was_tg=? OR phone=?) "
                         "ORDER BY EXISTS(SELECT 1 FROM subs WHERE student_id=s.id) DESC, id DESC", tg, phone)
+
+    # ---- ota-onalar
+    def parent_code(self, sid) -> str:
+        self.x("DELETE FROM parents WHERE tg_id IS NULL AND created<?", time.time() - 30 * 86400)      # bosilmagan havola 30 kun yashaydi
+        code = secrets.token_urlsafe(12)
+        self.x("INSERT INTO parents(student_id,code,created) VALUES(?,?,?)", sid, code, time.time())
+        return code
+
+    def link_parent(self, code, tg, name):
+        """Havolani shu odamga biriktiradi; ishlatilgan yoki eskirgan bo‘lsa None, aks holda o‘quvchi raqami."""
+        p = self.one("SELECT p.* FROM parents p JOIN students s ON s.id=p.student_id WHERE p.code=? AND s.active=1", code)
+        if not p or p["tg_id"] not in (None, tg) or p["tg_id"] is None and p["created"] < time.time() - 30 * 86400:
+            return None
+        if not self.one("SELECT 1 FROM parents WHERE student_id=? AND tg_id=?", p["student_id"], tg):
+            self.x("UPDATE parents SET tg_id=?, name=? WHERE id=?", tg, name[:80], p["id"])
+        return p["student_id"]
+
+    def parents(self, sid=0) -> list:
+        """Ulangan ota-onalar: bitta o‘quvchiniki yoki hammasi."""
+        return self.all("SELECT p.* FROM parents p JOIN students s ON s.id=p.student_id WHERE p.tg_id IS NOT NULL AND s.active=1 "
+                        "AND (?=0 OR s.id=?) ORDER BY p.id", sid, sid)
+
+    def children(self, tg) -> list:
+        return self.all("SELECT s.* FROM students s JOIN parents p ON p.student_id=s.id WHERE p.tg_id=? AND s.active=1 ORDER BY s.name", tg)
 
     def dump(self) -> bytes:
         """Bazaning to‘liq nusxasi (ishlab turgan paytda ham buzilmagan chiqadi)."""

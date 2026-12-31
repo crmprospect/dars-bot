@@ -51,6 +51,12 @@ class Student:
         return [i for i in self.items if i.pct is not None]
 
     @property
+    def count(self) -> str:
+        """Topshirgani/hammasi; har matn bitta test."""
+        n = sum(i.n for i in self.done)
+        return f"{n}/{n + len(self.items) - len(self.done)}"
+
+    @property
     def avg(self):
         """Ishlangan testlar o‘rtachasi; matnlar qatorida har matn bitta test bo‘lib sanaladi."""
         return round(sum(i.pct * i.n for i in self.done) / sum(i.n for i in self.done)) if self.done else None
@@ -130,7 +136,7 @@ def summary(s: Student) -> str:
         out.append("📖 Matnlar: " + ", ".join(f"{e(w)} <b>{a}/{n}</b>" for w, a, n in s.texts))
     if not s.items:
         return "\n".join(out + ["Bu davrda test topshirmagan." if s.road else "Bu davrda test bo‘lmagan."])
-    out.append(f"Topshirdi: <b>{len(s.done)}/{len(s.items)}</b>" + (f", o‘rtacha natija: <b>{s.avg}%</b>" if s.done else ""))
+    out.append(f"Topshirdi: <b>{s.count}</b>" + (f", o‘rtacha natija: <b>{s.avg}%</b>" if s.done else ""))
     weak = [n for n, p in s.topics if p < g.WEAK][:4]
     good = [n for n, p in reversed(s.topics) if p >= g.PASS][:4]
     if weak:
@@ -196,7 +202,7 @@ def image(s: Student) -> bytes:
     d = ImageDraw.Draw(img)
     y = _head(d, s.name, f"{s.group}. {s.period}")
     y = _cells(d, y, [("O‘rtacha natija", "–" if s.avg is None else f"{s.avg}%", GREY if s.avg is None else _color(s.avg)),
-                      ("Topshirdi", f"{len(s.done)}/{len(s.items)}", INK), ("O‘zlashtirdi", str(s.passed), GREEN)] + ([("O‘tgan darslari", s.lessons, INK)] if s.road else []))
+                      ("Topshirdi", s.count, INK), ("O‘zlashtirdi", str(s.passed), GREEN)] + ([("O‘tgan darslari", s.lessons, INK)] if s.road else []))
     d.line((PAD, y, W - PAD, y), fill=INK, width=3)
     if len(s.items) > len(items):
         y += 12
@@ -278,7 +284,7 @@ def mine(s: Student, left: list) -> bytes:
     return _png(img, y)
 
 
-def result(name, t, topics, prev, pct, right, history, status) -> bytes:
+def result(name, t, topics, prev, pct, right, history, status, head="Mavzular bo‘yicha bilimingiz") -> bytes:
     """Bitta urinishning natijasi, o‘quvchining o‘ziga; prev — oldingi urinishdagi mavzular foizi."""
     rng, old = g.ranges(t), {n: p for n, p in prev}
     notes = {n: ", ".join([rng.get(n, "")] + [f"oldin {old.get(n)}%"] * (old.get(n, p) != p)) for n, p in topics}
@@ -291,7 +297,7 @@ def result(name, t, topics, prev, pct, right, history, status) -> bytes:
     for line, f, col in [(status, _f(30, True), _color(pct))] + ([(g.path(history), _f(26), GREY)] if len(history) > 1 else []):
         d.text((PAD, y), _wrap(d, line, f, W - 2 * PAD, 1)[0], font=f, fill=col)
         y += 46
-    return _png(img, _bars(d, y - 20, "Mavzular bo‘yicha bilimingiz", sorted(topics, key=lambda x: x[1]), notes) if topics else y)
+    return _png(img, _bars(d, y - 20, head, sorted(topics, key=lambda x: x[1]), notes) if topics else y)
 
 
 # ---------------- bitta test
@@ -426,7 +432,7 @@ def group(db, gid, days, tz) -> Group:
 def group_text(r: Group) -> str:
     out = [f"📈 <b>{e(r.name)}</b>, umumiy statistika", f"🗓 {r.period}", ""]
     out.append(f"O‘quvchilar: <b>{len(r.rows)}</b>" + (f", o‘rtacha natija: <b>{r.avg}%</b>" if r.avg is not None else ""))
-    out += [f"{i}. <b>{e(s.name)}</b>: " + (f"{s.avg}%, topshirdi {len(s.done)}/{len(s.items)}" if s.done else f"topshirmagan (0/{len(s.items)})" if s.items else "topshirmagan" if s.road else "test bo‘lmagan")
+    out += [f"{i}. <b>{e(s.name)}</b>: " + (f"{s.avg}%, topshirdi {s.count}" if s.done else f"topshirmagan (0/{len(s.items)})" if s.items else "topshirmagan" if s.road else "test bo‘lmagan")
             + (f", o‘tgan darslari {s.lessons}" if s.road else "")
             for i, s in enumerate(r.rows, 1)]
     weak = [f"• {e(n)}: {p}%" for n, p in r.topics if p < g.WEAK][:10]
@@ -455,7 +461,7 @@ def group_images(r: Group) -> list[bytes]:
             d.text((PAD + 60, y + 12), _wrap(d, s.name, _f(28), 520, 1)[0], font=_f(28), fill=INK)
             if s.road:
                 d.text((W - PAD - 300, y + 12), s.lessons, font=_f(26), fill=INK, anchor="ra")
-            d.text((W - PAD - 150, y + 12), f"{len(s.done)}/{len(s.items)}", font=_f(26), fill=INK, anchor="ra")
+            d.text((W - PAD - 150, y + 12), s.count, font=_f(26), fill=INK, anchor="ra")
             d.text((W - PAD, y + 12), "–" if s.avg is None else f"{s.avg}%", font=_f(28, True), fill=GREY if s.avg is None else _color(s.avg), anchor="ra")
             y += 58
             d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
