@@ -41,7 +41,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
 
 ## Tuzilishi
-`bot/progress.py` hisobot bo‘limi, `bot/matn.py` matnli testlar, `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
+`bot/progress.py` hisobot bo‘limi, `bot/matn.py` matnli testlar (`docs/matn.html` sahifasida ochiladi: matn `docs/m/` da shifrlangan, kaliti faqat bot tugmasida, javobni bot tekshiradi; `tools/matn_sahifa.py` tayyorlaydi), `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
 
 Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
 

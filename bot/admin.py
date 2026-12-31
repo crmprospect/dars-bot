@@ -722,6 +722,8 @@ async def c_cancel(c: CallbackQuery, app: App):
 async def c_preview(c: CallbackQuery, app: App):
     await c.answer()
     t = app.db.test(ints(c)[0])
+    if t and t["body"] and app.db.body(t["id"]).get("web"):
+        return await c.message.answer("Matnni pastdagi 📖 tugmadan oching. Sinov javobi saqlanmaydi.", reply_markup=app.menu(c.from_user.id, t["id"]))
     if t and t["body"]:
         return await matn.show_text(app, c.from_user.id, t, test=True)
     if t:

@@ -16,7 +16,7 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "9"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "10"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT = "📊 Hisobot"
 MARK = "\n\n\0"             # natija matnida mavzular tahlilining o‘rni: rasm ketsa bo‘sh qoladi, ketmasa matn bo‘lib yoziladi
@@ -82,7 +82,12 @@ class App:
         return t.timestamp()
 
     # ---- menyu
-    def test_url(self, test, student):
+    def test_url(self, test, student, trial=False):
+        if test["body"]:
+            web = self.db.body(test["id"]).get("web")
+            return web and self.cfg.web_url + "matn.html?" + urlencode({
+                "t": test["id"], "u": student["id"] if student and not trial else 0, "n": test["title"], "f": web, "v": WEB_VERSION, **({"p": 1} if trial else {}),
+                **({"r": int(at)} if student and not trial and (at := self.db.retry_at(test["id"], student["id"])) > time.time() else {})})
         return self.cfg.web_url + "index.html?" + urlencode({
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
             "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, "m": g.PASS, **({"x": 1} if test["exam"] else {}),
@@ -104,7 +109,7 @@ class App:
             tests = []
         prev = None
         for t in tests:     # bir darsning darajalari bir qatorda
-            b = KeyboardButton(text=g.button(t, t["id"] in retry), web_app=None if t["body"] else WebAppInfo(url=self.test_url(t, st)))
+            b = KeyboardButton(text=g.button(t, t["id"] in retry), web_app=WebAppInfo(url=url) if (url := self.test_url(t, st, admin)) else None)
             if t["body"] and prev == "matn" and len(rows[-1]) < 2 or t["level"] and prev == t["title"]:
                 rows[-1].append(b)
             else:

@@ -1,5 +1,7 @@
 """Matnli testlar (1-ilmiy matn, 1-badiiy matn, ...): matn va savollar botning o‘zida chiqadi, javob tugmalar bilan belgilanadi.
 Dars testlari kabi doim ochiq, har turi o‘z navbatida: keyingi matn oldingisidan yetarli to‘g‘ri javob berilgach chiqadi."""
+import hashlib
+import hmac
 import json
 import re
 import time
@@ -32,7 +34,25 @@ def parse(d):
         raise ValueError(f"«{title}»: savollar yoki variantlar soni mos emas")
     if any(len(e(x)) > LIMIT for _, x in out["matn"]) or len(questions({"title": title}, out)) > LIMIT:
         raise ValueError(f"«{title}»: bitta qismi yoki savollari Telegram xabariga sig‘maydi")
+    web = str(b.get("web") or "")
+    if web and web_key({**out, "web": web}):       # sahifadagi nusxasi shu matnning o‘zi; aks holda matn chatda ochiladi
+        out["web"] = web
     return title, types, keys, topics, out
+
+
+def web_data(b) -> bytes:
+    """Sahifaga beriladigan qismi: matn va variantlar, to‘g‘ri javobsiz."""
+    return json.dumps({k: b[k] for k in ("nom", "muallif", "matn", "jadval", "lugat", "savollar")}, ensure_ascii=False, sort_keys=True).encode()
+
+
+def web_name(b, key) -> str:
+    return hmac.new(key.encode(), web_data(b), hashlib.sha256).hexdigest()[:20]
+
+
+def web_key(b):
+    """Matnning docs/m/ dagi shifrlangan nusxasini ochadigan kalit; nusxa bo‘lmasa yoki matn o‘zgargan bo‘lsa None."""
+    name, _, key = b.get("web", "").partition(".")
+    return key if re.fullmatch(r"[\w-]{22}", key) and web_name(b, key) == name else None
 
 
 def load(app, items) -> tuple[list, int, list]:
@@ -125,6 +145,8 @@ async def open_text(m: Message, app: App):
         return await m.answer("Avval ro‘yxatdan o‘ting: /start ni bosing.")
     if not o:       # eski tugma: shu orada keyingi matnga o‘tgan
         return await m.answer(app.pending_text(st), reply_markup=app.menu(uid))
+    if app.db.body(o["test_id"]).get("web"):        # chatdagi eski tugma: yangisi matnni sahifada ochadi
+        return await m.answer("Matn endi alohida sahifada ochiladi. Pastdagi 📖 tugmani yana bir marta bosing.", reply_markup=app.menu(uid))
     wait = o["again"] > time.time()
     await show_text(app, uid, app.db.test(o["test_id"]), not wait)
     if wait:
@@ -187,25 +209,53 @@ async def submit(c: CallbackQuery, app: App):
     a = draft(app, uid, t, not o)
     if not all(a):
         return await c.answer("Belgilanmagan savol: " + ", ".join(str(i) for i, x in enumerate(a, 1) if not x), show_alert=True)
-    marks = g.marks(t, a)
-    n, wrong = sum(marks), g.join(i for i, ok in enumerate(marks, 1) if not ok)
     if not o:       # ustoz sinovi
         await c.answer()
         app.db.drop(key(uid, t, True))
         await markup(c, grid(app, uid, t, True))
-        return await c.message.answer(f"👁 <b>{e(t['title'])}</b>: sinov, natija saqlanmadi. To‘g‘ri: {n}/{len(a)}"
-                                      + (f"\nXato savollar: {wrong}" if wrong else ""))
+        return await c.message.answer(trial(t, a))
     if now < o["again"]:
         return await c.answer(f"Qayta javob berish soat {app.hour(o['again'])} dan keyin ochiladi.", show_alert=True)
-    st = app.db.by_tg(uid)
-    app.db.add_sub(t, st["id"], a, now)
     app.db.drop(key(uid, t, False))
     await c.answer()
     await markup(c, None)
+    await c.message.answer(accept(app, app.db.by_tg(uid), t, a, now), reply_markup=app.menu(uid))
+
+
+def score(t, a) -> tuple[int, str]:
+    marks = g.marks(t, a)
+    return sum(marks), g.join(i for i, ok in enumerate(marks, 1) if not ok)
+
+
+def trial(t, a) -> str:
+    """Ustoz sinab ko‘rdi: natija saqlanmaydi."""
+    n, wrong = score(t, a)
+    return f"👁 <b>{e(t['title'])}</b>: sinov, natija saqlanmadi. To‘g‘ri: {n}/{len(a)}" + (f"\nXato savollar: {wrong}" if wrong else "")
+
+
+def accept(app, st, t, a, at) -> str:
+    """Javobni saqlaydi va o‘quvchiga aytiladigan natijani qaytaradi."""
+    app.db.add_sub(t, st["id"], a, at)
+    n, wrong = score(t, a)
     head = f"<b>{e(t['title'])}</b>: {n}/{len(a)} to‘g‘ri"
     if app.db.passed(t, st["id"]):
-        text = f"✅ {head}." + (f"\n❌ Xato savollar: {wrong}" if wrong else "") + "\n\n" + app.pending_text(st)
-    else:
-        text = (f"⚠️ {head}. Keyingi matn ochilishi uchun kamida {g.enough(t)} ta to‘g‘ri javob kerak.\n\n"
-                f"Matnni yana bir marta o‘qib chiqing. Soat {app.hour(app.db.retry_at(t['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta ishlaysiz.")
-    await c.message.answer(text, reply_markup=app.menu(uid))
+        return f"✅ {head}." + (f"\n❌ Xato savollar: {wrong}" if wrong else "") + "\n\n" + app.pending_text(st)
+    return (f"⚠️ {head}. Keyingi matn ochilishi uchun kamida {g.enough(t)} ta to‘g‘ri javob kerak.\n\n"
+            f"Matnni yana bir marta o‘qib chiqing. Soat {app.hour(app.db.retry_at(t['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta ishlaysiz.")
+
+
+async def web_submit(m: Message, t, d, app: App):
+    """Sahifadan kelgan javob. p: ustoz «👁 Matnni ko‘rish»dan ochgan, natija saqlanmaydi."""
+    uid, at = m.from_user.id, m.date.timestamp()
+    t, o, why = allowed(app, uid, t["id"], bool(d.get("p")))
+    say = lambda x: m.answer(x, reply_markup=app.menu(uid))  # noqa: E731
+    if not t:
+        return await say(why)
+    a = d.get("a")
+    if not isinstance(a, list) or len(a) != len(t["types"]) or any(x not in ("A", "B", "C", "D") for x in a):
+        return await say("Javoblar o‘qilmadi. Matnni qayta ochib, hamma savolni belgilang.")
+    if not o:
+        return await say(trial(t, a))
+    if at < o["again"]:
+        return await say(f"⏳ Qayta javob berish soat {app.hour(o['again'])} dan keyin ochiladi. Bu urinish hisoblanmadi, javoblaringiz sahifada turibdi.")
+    await say(accept(app, app.db.by_tg(uid), t, a, at))

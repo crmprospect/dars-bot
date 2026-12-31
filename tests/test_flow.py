@@ -395,7 +395,7 @@ def test_reading_texts(tmp_path, monkeypatch):
         assert "3/5 to‘g‘ri" in text(out) and "kamida 4 ta" in text(out) and "Xato savollar" not in text(out)
         assert plain(out, 10)[1:3] == ["🔁 1-ilmiy matn", "📖 1-badiiy matn"]
         out = await env.say(10, "🔁 1-ilmiy matn")
-        assert "Birinchi" in text(out) and "dan keyin ochiladi" in text(out) and not [m for m in out if m.reply_markup and m.reply_markup.inline_keyboard]
+        assert "Birinchi" in text(out) and "dan keyin ochiladi" in text(out) and not [m for m in out if getattr(m.reply_markup, "inline_keyboard", None)]
         for i, l in enumerate("ABCDB", 1):
             await env.tap(10, f"qa:{i1}:{i}:{l}")
         assert "dan keyin ochiladi" in str(await env.tap(10, f"qs:{i1}")) and env.db.history(i1, 1) == [60]
@@ -408,7 +408,7 @@ def test_reading_texts(tmp_path, monkeypatch):
             await env.tap(10, f"qa:{b1}:{i}:{l}")
         assert plain(await env.tap(10, f"qs:{b1}"), 10)[1:3] == ["📖 2-ilmiy matn", "📖 2-badiiy matn"]
         assert plain(await env.say(11, "🔄 Yangilash"), 11)[1:3] == ["📖 1-ilmiy matn", "📖 1-badiiy matn"]
-        assert "Ochish uchun" in text(await env.say(10, data=ans("A", "B", "C", "D", t=i2))) and not env.db.sub(i2, 1)
+        assert "o‘qilmadi" in text(await env.say(10, data=ans("A", "B", "C", "D", t=i2))) and not env.db.sub(i2, 1)
         assert "tugadi" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob", t=1)))
         # ustoz: bo‘lim, natijalar, sinab ko‘rish (saqlanmaydi), muddat qo‘yilmaydi
         out = await env.tap(ADMIN, "sec:m")
@@ -1071,4 +1071,45 @@ def test_student_picture_counts_only_done_tests(tmp_path):
         out = await env.say(10, data={"k": "ans", "t": first, "a": ["A", "A", "B"]})
         assert "Mavzular bo‘yicha bilimingiz" in text(out) and "\0" not in text(out)
         assert "Mavzular bo‘yicha bilimingiz" in text(await env.say(10, "📊 Bilim tahlilim"))
+    run(go())
+
+
+def test_reading_text_on_page(tmp_path):
+    """Sahifada ochiladigan matn: javobni bot tekshiradi, sahifaga va tugma manziliga kalit chiqmaydi."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        from bot import matn
+        items = [reading_test(n, keys="ABCDA") for n in (1, 2)]
+        for d in items:
+            body, k = matn.parse(d)[4], "k" * 22
+            d["body"]["web"] = f"{matn.web_name(body, k)}.{k}"
+            assert b"keys" not in matn.web_data(body) and matn.web_key(matn.parse(d)[4]) == k
+        broken = json.loads(json.dumps(items[0]))
+        broken["body"]["nom"] = "boshqa"
+        assert "web" not in matn.parse(broken)[4]        # matni o‘zgargan, sahifadagi nusxasi eskirgan: chatda ochiladi
+        matn.load(env.app, items)
+        i1, i2 = (next(t["id"] for t in env.db.tests() if t["title"] == f"{n}-ilmiy matn") for n in (1, 2))
+        btn = lambda uid: [b for r in env.app.menu(uid).keyboard for b in r if b.text[:1] in "📖🔁"]  # noqa: E731
+        b = btn(10)[0]
+        assert b.text == "📖 1-ilmiy matn" and "/matn.html?" in b.web_app.url and "ABCDA" not in b.web_app.url and "&r=" not in b.web_app.url
+        assert "alohida sahifada" in text(await env.say(10, "📖 1-ilmiy matn"))       # eski klaviatura
+        send = lambda uid, a, t=i1, **k: env.say(uid, data={"k": "ans", "t": t, "a": list(a), **k})  # noqa: E731
+        for bad in ("ABCD", ["A", "B", "C", "D", ""], ["A"] * 4 + [1]):
+            assert "o‘qilmadi" in text(await send(10, bad))
+        assert "Avval «1-ilmiy matn»" in text(await send(10, "ABCDA", i2)) and not env.db.all("SELECT 1 FROM subs")
+        g_wait, g.RETRY_WAIT = g.RETRY_WAIT, 3600
+        try:
+            assert "2/5" in text(await send(10, "ABAAB")) and "&r=" in btn(10)[0].web_app.url
+            assert "hisoblanmadi" in text(await send(10, "ABCDA")) and len(env.db.history(i1, 1)) == 1
+        finally:
+            g.RETRY_WAIT = g_wait
+        assert "5/5" in text(await send(10, "ABCDA")) and btn(10)[0].text == "📖 2-ilmiy matn"
+        assert "o‘tgansiz" in text(await send(10, "ABCDA"))
+        # ustoz: sahifada sinab ko‘radi, natija saqlanmaydi; o‘quvchi p belgisi bilan ham haqiqiy topshiradi
+        out = await env.tap(ADMIN, f"pv:{i2}")
+        assert "&p=1" in out[-1].reply_markup.keyboard[0][0].web_app.url
+        assert "saqlanmadi" in text(await send(ADMIN, "ABCDB", i2, p=1)) and not env.db.all("SELECT 1 FROM subs WHERE test_id=?", i2)
+        await send(10, "BBBBB", i2, p=1)
+        assert env.db.history(i2, 1) == [20]
     run(go())

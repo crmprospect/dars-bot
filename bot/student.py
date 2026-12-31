@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from . import grading as g
-from . import health, seed
+from . import health, matn, seed
 from .app import MARK, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
@@ -217,6 +217,8 @@ async def submit(m: Message, d, app: App):
         test = app.db.test(int(d.get("t")))
     except (TypeError, ValueError):
         test = None
+    if test and test["body"]:
+        return await matn.web_submit(m, test, d, app)
     at = m.date.timestamp()     # xabar Telegramga yetib kelgan vaqt: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
     items = app.db.agenda(st, min(at, time.time())) if st else []
     item = next((o for o in items if test and o["test_id"] == test["id"]), None)
@@ -228,8 +230,6 @@ async def submit(m: Message, d, app: App):
     async def refuse(text):
         await m.answer(text, reply_markup=app.menu(uid))
 
-    if test and test["body"]:        # matnli test titulda emas, tugmalar bilan ishlanadi
-        return await refuse(app.pending_text(st))
     if not item:
         if test and test["exam"] and app.db.sub(test["id"], st["id"]):
             return await refuse("Siz bu testni topshirgansiz. Milliy sertifikat testi bir marta topshiriladi.")
