@@ -321,6 +321,9 @@ async def c_exam_report(c: CallbackQuery, app: App):
     await app.send_exam(c.from_user.id, exam.build(app.db, t))
 
 
+TOPICS = 20         # test sahifasida har daraja uchun ko‘rsatiladigan mavzular
+
+
 def test_view(app, tid):
     t = app.db.test(tid)
     if not t:
@@ -330,12 +333,15 @@ def test_view(app, tid):
     tests = app.db.levels(tid)
     text = f"📝 <b>{e(t['title'])}</b>\n"
     for x in tests:
-        n = {k: x["types"].count(k) for k in "46wp"}
+        n = {k: x["types"].count(k) for k in "46wpm"}
         n["w"] += n["p"] // 2
-        kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("w", "yozma")) if n[k]]
+        n["m"] //= 3
+        kinds = [f"{n[k]} ta {lab}" for k, lab in (("4", "A–D"), ("6", "A–F"), ("m", "moslashtirish: 33, 34, 35"), ("w", "yozma")) if n[k]]
         text += (f"\n<b>{x['level']}-daraja</b>\n" if x["level"] else "") + f"Savollar: {g.total(x['types'])} ({', '.join(kinds)})\n"
         if x["topics"]:
-            text += "\n".join(f"• {e(nm)}: {r}" for nm, r in g.ranges(x).items()) + "\n"
+            rows = [f"• {e(nm)}: {r}" for nm, r in g.ranges(x).items()]
+            more = len(rows) - TOPICS       # xabar Telegram chegarasidan oshsa, sahifa va «O‘chirish» ochilmay qoladi
+            text += "\n".join(rows[:TOPICS]) + (f"\n… va yana {more} ta mavzu" if more > 0 else "") + "\n"
         else:
             text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
     rows = []
@@ -523,7 +529,8 @@ async def c_key(c: CallbackQuery, state: FSMContext, app: App):
     for part in report.split(f"🔑 <b>{e(g.name(t))}</b>\n" + "\n".join(
             f"{i}. {e(k)}" for i, k in zip(g.labels(t["types"]), t["keys"]))):
         await c.message.answer(part)
-    await c.message.answer("Kalitni tuzatish uchun savol raqami va to‘g‘ri javobni yozing, masalan: <code>12 B</code>. "
+    await c.message.answer("Kalitni tuzatish uchun savol raqami va to‘g‘ri javobni yozing, masalan: "
+                           + ("<code>7 34 B</code> (7-savol, 34). " if "m" in t["types"] else "<code>12 B</code>. ") +
                            "Yozma javobda bir nechta to‘g‘ri variantni / bilan ajrating.")
     await c.answer()
 
@@ -540,6 +547,7 @@ async def c_del(c: CallbackQuery, app: App):
 async def c_del_do(c: CallbackQuery, app: App):
     app.db.x("DELETE FROM tests WHERE id=?", ints(c)[0])
     await show(c, *tests_view(app))
+    await c.message.answer("🗑 Test o‘chirildi.", reply_markup=app.menu(c.from_user.id))     # eski titul tugmasi ham ketadi
 
 
 async def save_test(m: Message, d, app: App):
@@ -615,13 +623,17 @@ async def t_due(m: Message, state: FSMContext, app: App):
 @r.message(S.key, F.text)
 async def t_key(m: Message, state: FSMContext, app: App):
     t = app.db.test((await state.get_data())["tid"])
-    mt = re.fullmatch(r"\s*(\d+[ab]?)\s*[.):\-]?\s+(\S.*)", m.text.strip())
     lab = g.labels(t["types"]) if t else []
-    if not mt or mt[1] not in lab:
-        return await m.answer("Masalan: <code>12 B</code>")
-    i = lab.index(mt[1])
+    mt = re.fullmatch(r"\s*(\d+)\s*\(?\s*(3[345])\s*\)?\s*[.:\-]?\s*([A-Fa-f])", m.text.strip())      # 7 (34) B, 7 34 B
+    mt = mt and f"{mt[1]} ({mt[2]})" in lab and (f"{mt[1]} ({mt[2]})", mt[3])
+    if not mt:
+        mt = re.fullmatch(r"\s*(\d+[ab]?)\s*[.):\-]?\s+(\S.*)", m.text.strip())
+        mt = mt and mt.groups()
+    if not mt or mt[0] not in lab:
+        return await m.answer("Masalan: <code>7 34 B</code> (7-savol, 34)" if t and "m" in t["types"] else "Masalan: <code>12 B</code>")
+    i = lab.index(mt[0])
     try:
-        t["keys"][i] = g.clean_key(t["types"][i], mt[2], lab[i])
+        t["keys"][i] = g.clean_key(t["types"][i], mt[1], lab[i])
     except ValueError as ex:
         return await m.answer(f"❌ {e(str(ex))}")
     app.db.set_keys(t["id"], t["keys"])

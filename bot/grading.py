@@ -1,11 +1,13 @@
 """Javoblarni tekshirish va tahlil.
 
 Savol turlari: "4" = A–D, "6" = A–F, "w" = yozma javob, "p" = a va b qismli yozma savolning bir qismi.
-"p" doim juft keladi: ikki qator bitta savol (12a, 12b), har qismi yarim ball."""
+"p" doim juft keladi: ikki qator bitta savol (12a, 12b), har qismi yarim ball.
+"m" doim uchtadan keladi: bitta moslashtirish savoli ichida 33, 34, 35 (A–F), har biri bir ball."""
 import re
 import unicodedata
 
-LETTERS = {"4": "ABCD", "6": "ABCDEF"}
+LETTERS = {"4": "ABCD", "6": "ABCDEF", "m": "ABCDEF"}
+PARTS = {"p": ("a", "b"), "m": (" (33)", " (34)", " (35)")}      # bitta savol ichidagi qatorlar
 PASS = 90          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
 MAX_Q = 400
@@ -27,25 +29,51 @@ def norm(s: str) -> str:
 
 def numbers(types) -> list[int]:
     """Har javob qatorining savol raqami: 12a va 12b ikkalasi 12."""
-    out, n, half = [], 0, False
+    return [n for n, _ in _rows(types)]
+
+
+def _rows(types) -> list[tuple[int, int]]:
+    """[(savol raqami, savol ichidagi qator tartibi)]"""
+    out, n, k, prev = [], 0, 0, None
     for t in types:
-        half = t == "p" and not half
-        n += t != "p" or half
-        out.append(n)
+        k = k + 1 if t == prev and k + 1 < len(PARTS.get(t, " ")) else 0
+        n += k == 0
+        out.append((n, k))
+        prev = t
     return out
 
 
 def labels(types) -> list[str]:
-    nums = numbers(types)
-    return [f"{n}{'b' if i and nums[i - 1] == n else 'a'}" if t == "p" else str(n)
-            for i, (t, n) in enumerate(zip(types, nums))]
+    return [f"{n}{PARTS[t][k] if t in PARTS else ''}" for t, (n, k) in zip(types, _rows(types))]
+
+
+def join(labs) -> str:
+    """Savollar ro‘yxati; bitta moslashtirish savolining qatorlari birga: "1 (33, 35), 2 (34), 7"."""
+    out = []
+    for x in map(str, labs):
+        n, _, part = x.rstrip(")").partition(" (")
+        if part and out and out[-1][0] == n:
+            out[-1][1].append(part)
+        else:
+            out.append((n, [part] if part else []))
+    return ", ".join(n + (f" ({', '.join(p)})" if p else "") for n, p in out)
+
+
+def _weight(t) -> float:
+    return 0.5 if t == "p" else 1
 
 
 def score(types, m) -> float:
-    return sum(ok * (0.5 if t == "p" else 1) for t, ok in zip(types, m))
+    return sum(ok * _weight(t) for t, ok in zip(types, m))
+
+
+def full(types) -> int:
+    """Eng yuqori ball."""
+    return round(sum(map(_weight, types)))
 
 
 def total(types) -> int:
+    """Savollar soni."""
     return numbers(types)[-1]
 
 
@@ -84,8 +112,8 @@ def by_topic(test, m) -> list[tuple[str, int]]:
     rows = list(zip(numbers(test["types"]), test["types"], m))
     for lo, hi, name in test["topics"]:
         r = agg.setdefault(name, [0, 0])
-        r[0] += sum(ok * (0.5 if t == "p" else 1) for n, t, ok in rows if lo <= n <= hi)
-        r[1] += hi - lo + 1
+        r[0] += sum(ok * _weight(t) for n, t, ok in rows if lo <= n <= hi)
+        r[1] += sum(_weight(t) for n, t, _ in rows if lo <= n <= hi)
     return [(n, pct(a, b)) for n, (a, b) in agg.items()]
 
 
@@ -95,7 +123,7 @@ def weak(topics) -> list[tuple[str, int]]:
 
 def tally(test, m) -> tuple:
     """(ball, eng yuqori ball). Milliy sertifikat testida a va b javoblar alohida sanaladi."""
-    return (sum(m), len(m)) if test.get("exam") else (score(test["types"], m), total(test["types"]))
+    return (sum(m), len(m)) if test.get("exam") else (score(test["types"], m), full(test["types"]))
 
 
 def result(test, answers) -> int:
@@ -136,7 +164,7 @@ def pack_types(types) -> str:
             out[-1][1] += 1
         else:
             out.append([t, 1])
-    return ",".join(f"{t}*{n // 2 if t == 'p' else n}" for t, n in out)
+    return ",".join(f"{t}*{n // len(PARTS.get(t, ' '))}" for t, n in out)
 
 
 def clean_answers(test, raw) -> list[str]:
@@ -165,8 +193,30 @@ def button(t, retry=False) -> str:
     return f"{mark} {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"{mark} {t['title']}"
 
 
+_TRIPLE = re.compile(r"\s*(\d+)-savol\s*\(33,\s*34,\s*35\)\s*:\s*(\S.*)", re.S)
+
+
+def triples(d):
+    """Eski ko‘rinishdagi moslashtirish fayli: "6*300" va har uch qatorga «N-savol (33, 34, 35): mavzu».
+    Uni "m*100" ga aylantiradi: titulda har savol ichida 33, 34, 35 turadi, bir nomli mavzular birlashadi."""
+    m, tops = re.fullmatch(r"6\*(\d+)", str(d.get("types", "")).strip()), d.get("topics") or []
+    if not m or not tops or int(m[1]) != 3 * len(tops):
+        return d
+    out = []
+    for i, (lo, hi, nm) in enumerate(tops, 1):
+        x = _TRIPLE.fullmatch(str(nm))
+        if not x or int(x[1]) != i or (int(lo), int(hi)) != (3 * i - 2, 3 * i):
+            return d
+        if out and out[-1][2] == x[2]:
+            out[-1][1] = i
+        else:
+            out.append([i, i, x[2]])
+    return {**d, "types": f"m*{len(tops)}", "topics": out}
+
+
 def parse_test(d) -> tuple[str, list, list, list, int]:
     """Ustoz sahifasidan kelgan testni tekshiradi."""
+    d = triples(d)
     title = " ".join(str(d.get("title", "")).split())[:60]
     if not title:
         raise ValueError("test nomi yozilmagan")
@@ -176,9 +226,9 @@ def parse_test(d) -> tuple[str, list, list, list, int]:
     types = []
     for part in str(d.get("types", "")).split(","):
         t, _, n = part.partition("*")
-        if t not in ("4", "6", "w", "p") or not n.isdigit() or len(types) + int(n) * 2 > MAX_Q * 2:
+        if t not in ("4", "6", "w", "p", "m") or not n.isdigit() or len(types) + int(n) > MAX_Q:
             raise ValueError("savollar tuzilishi noto‘g‘ri")
-        types += [t] * int(n) * (2 if t == "p" else 1)
+        types += [t] * int(n) * len(PARTS.get(t, " "))
     if len(types) > MAX_Q:
         raise ValueError(f"savollar ko‘p, chegara {MAX_Q}")
     raw = d.get("keys")

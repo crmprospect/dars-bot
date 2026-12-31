@@ -45,7 +45,7 @@ class Report:
 def build(db, test, gid) -> Report:
     students = [s for s in db.students(gid) if db.applies(test, s)]
     types = test["types"]
-    n, lab = g.total(types), g.labels(types)
+    n, lab = g.full(types), g.labels(types)
     r = Report(g.name(test), db.group(gid)["name"], n, has_topics=bool(test["topics"]))
     all_marks = []
     o = db.open_(test["id"], gid)
@@ -80,7 +80,7 @@ def flaw(row: Row, r: Report) -> str:
         return "Xatosiz"
     if r.has_topics:
         return "Kamchiligi: " + ", ".join(f"{n} {p}%" for n, p in row.weak) if row.weak else "Zaif mavzusi yo‘q"
-    return "Xato savollar: " + ", ".join(map(str, row.wrong))
+    return "Xato savollar: " + g.join(row.wrong)
 
 
 def note(row: Row) -> str:

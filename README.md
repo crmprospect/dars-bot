@@ -27,6 +27,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
+- `m`: moslashtirish savoli, titulda bitta quti ichida 33, 34, 35 (A–F). `m*100` = 100 ta savol, 300 ta javob, har javob bir ball; mavzu oralig‘i savol raqamida (1–100). `6*300` va har uch qatorga «N-savol (33, 34, 35): mavzu» yozilgan fayl o‘zi shunga aylantiriladi.
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).
 - Kalit tuzatilsa, natijalar yangi kalit bilan qayta hisoblanadi.
 

@@ -16,7 +16,7 @@ from . import report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "6"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "7"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 
 
@@ -300,7 +300,7 @@ class App:
                 f"{lab[i]}. siz: {e(answers[i][:40]) or 'belgilanmagan'}, "
                 f"to‘g‘ri: <b>{e(test['keys'][i].split('/')[0][:60])}</b>" for i in bad))
         elif bad:
-            out.append("\n❌ Xato savollar: " + ", ".join(lab[i] for i in bad))
+            out.append("\n❌ Xato savollar: " + g.join(lab[i] for i in bad))
         else:
             out.append("\n🎉 Hammasi to‘g‘ri!")
         return "\n".join(out)

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Javoblar varaqasi</title>
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -26,10 +26,11 @@
 </dialog>
 <script>
 const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id);
-const p = new URLSearchParams(location.search), L = {4: "ABCD", 6: "ABCDEF"};
-const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 400) * (t === "p" ? 2 : 1)).fill(t); });
-let qn = 0, half = false;   // "p": a va b qismli yozma savol
-const labels = types.map(t => { half = t === "p" && !half; if (t !== "p" || half) qn++; return t === "p" ? qn + (half ? "a" : "b") : `${qn}`; });
+const p = new URLSearchParams(location.search), L = {4: "ABCD", 6: "ABCDEF", m: "ABCDEF"}, PARTS = {p: ["a", "b"], m: [" (33)", " (34)", " (35)"]};
+const types = (p.get("s") || "").split(",").flatMap(x => { const [t, n] = x.split("*"); return Array(Math.min(+n || 0, 400) * (PARTS[t] || [0]).length).fill(t); });
+let qn = 0, part = 0;       // "p": a va b qismli yozma savol; "m": bitta savol ichida 33, 34, 35
+const rows = types.map((t, i) => { part = PARTS[t] && types[i - 1] === t && part + 1 < PARTS[t].length ? part + 1 : 0; if (!part) qn++; return [qn, part]; });
+const labels = types.map((t, i) => rows[i][0] + (PARTS[t] ? PARTS[t][rows[i][1]] : ""));
 const store = `titul:${p.get("t")}:${p.get("u")}`;
 let a = [];
 try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
@@ -43,9 +44,16 @@ function save() {
   try { localStorage.setItem(store, JSON.stringify(a)); } catch (e) {}
   $("done").textContent = a.filter(x => x.trim()).length;
 }
+let box = $("qs");
 types.forEach((t, i) => {
   const q = document.createElement("div"), n = document.createElement("span");
-  q.className = "q"; n.className = "n"; n.textContent = labels[i]; q.append(n);
+  q.className = "q"; n.className = "n"; n.textContent = t === "m" ? 33 + rows[i][1] : labels[i]; q.append(n);
+  if (t !== "m") box = $("qs");
+  else if (!rows[i][1]) {       // moslashtirish: har savol alohida quti
+    box = document.createElement("section"); box.className = "tri";
+    const h = document.createElement("h2"); h.textContent = `${rows[i][0]}-savol`;
+    box.append(h); $("qs").append(box);
+  }
   if (t === "w" || t === "p") {
     const inp = document.createElement("input");
     inp.maxLength = 100; inp.value = a[i]; inp.placeholder = "Javobni yozing"; inp.autocomplete = "off";
@@ -68,7 +76,7 @@ types.forEach((t, i) => {
     }
     q.append(bs);
   }
-  $("qs").append(q);
+  box.append(q);
 });
 save();
 $("send").onclick = () => {

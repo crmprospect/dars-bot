@@ -444,6 +444,23 @@ def test_parts():
     assert not g.same("loyqa, tiniq", "loyqa") and not g.same("quloq soldi", "soldi quloq")
 
 
+def test_matching_triples():
+    old = {"title": "M", "types": "6*9", "keys": list("ABCDEFABC"),
+           "topics": [[1, 3, "1-savol (33, 34, 35): Gap"], [4, 6, "2-savol (33, 34, 35): Gap"], [7, 9, "3-savol (33, 34, 35): Ega"]]}
+    _, types, keys, topics, _ = g.parse_test(old)
+    assert types == ["m"] * 9 and topics == [[1, 2, "Gap"], [3, 3, "Ega"]] and g.pack_types(types) == "m*3"
+    assert g.parse_test({**old, "types": "m*3", "topics": topics})[1:4] == (types, keys, topics)
+    assert g.labels(types)[2:5] == ["1 (35)", "2 (33)", "2 (34)"] and g.total(types) == 3 and g.full(types) == 9
+    t = {"types": types, "keys": keys, "topics": topics}
+    m = g.marks(t, list("ABCDEAAB") + [""])
+    assert g.tally(t, m) == (7, 9) and g.by_topic(t, m) == [("Gap", 83), ("Ega", 66)]
+    assert g.join(l for l, ok in zip(g.labels(types), m) if not ok) == "2 (35), 3 (35)"
+    assert g.join(["1", "2 (33)", "2 (35)", "3a"]) == "1, 2 (33, 35), 3a"
+    # oddiy A–F savollar o‘zgarmaydi
+    assert g.parse_test({**old, "topics": [[1, 9, "Gap"]]})[1] == ["6"] * 9
+    assert g.labels(["4", "6", "6", "6", "p", "p", "p", "p", "w"]) == ["1", "2", "3", "4", "5a", "5b", "6a", "6b", "7"]
+
+
 def test_norm_keeps_spelling():
     assert g.norm("tong") != g.norm("to‘ng") and g.norm("!") == "!"
 
