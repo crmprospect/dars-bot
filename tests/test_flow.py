@@ -429,6 +429,95 @@ def test_section_test_due_group(tmp_path):
     run(go())
 
 
+def test_key_fix_recounts_every_attempt(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        await env.say(ADMIN, data={**TEST, "keys": ["B", "B", "F", "Mehrob"]})      # 1-savol kaliti xato
+        await env.tap(ADMIN, "d:1:1:1")
+        await env.say(10, data=ans("A", "B", "F", "Mehrob"))       # aslida 100%, xato kalitda 75%
+        await env.say(10, data=ans("B", "B", "F", "x"))            # xato kalitda 75%: teng, oxirgisi saqlanadi
+        await env.say(11, data=ans("C", "B", "F", "x"))
+        assert env.db.history(1, 1) == [75, 75] and not env.db.passed(env.db.test(1), 1)
+        await env.tap(ADMIN, "k:1")
+        assert "1 ta o‘quvchining" in text(await env.say(ADMIN, "1 A"))
+        assert env.db.history(1, 1) == [100, 50] and env.db.best(env.db.test(1), 1)[1] == 100 and env.db.history(1, 2) == [50]
+        assert env.db.attempts(1, 1)[0]["topics"][0] == ["Fonetika", 100]
+        await env.tap(ADMIN, "k:1")
+        assert "o‘zgarmadi" in text(await env.say(ADMIN, "1 A"))
+        assert "shart emas" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob")))
+    run(go())
+
+
+def test_attempts_without_answers_are_kept(tmp_path):
+    """Yangilanishdan oldingi urinishlar: eng yaxshisiga javob yoziladi, qolganlari foizini saqlaydi."""
+    db = DB(tmp_path / "o.db")
+    gid = db.add_group("G")
+    sid, tid = db.add_student(gid, "A B", 5), db.add_test("1-dars", ["4", "4"], ["B", "B"], [])
+    t = db.test(tid)
+    db.add_sub(t, sid, ["A", "A"], 1)
+    db.add_sub(t, sid, ["A", "B"], 2)
+    db.x("UPDATE attempts SET answers=NULL")
+    db.x("PRAGMA user_version=1")
+    db.c.close()
+    db = DB(tmp_path / "o.db")
+    assert [a["answers"] for a in db.attempts(tid, sid)] == [None, '["A", "B"]']
+    assert db.set_keys(tid, ["A", "B"]) == 1 and db.history(tid, sid) == [0, 100]
+
+
+def test_remove_asks_and_results_return(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        code = await setup(env, "11-A", "11-B")
+        await env.say(ADMIN, data=TEST)
+        await env.tap(ADMIN, "d:1:1:1")
+        await env.say(10, data=ans("A", "B", "F", "Mehrob"))
+        assert "chiqarilsinmi" in text(await env.tap(ADMIN, "sd:1")) and env.db.by_tg(10)
+        await env.tap(10, "sdd:1")
+        assert env.db.by_tg(10)         # o‘quvchi o‘zi bosa olmaydi
+        out = await env.tap(ADMIN, "sdd:1")
+        assert "saqlab qo‘yildi" in text(out) and not env.db.by_tg(10)
+        assert "ro‘yxatdan o‘ting" in text(await env.say(10, data=ans("A", "B", "F", "x")))
+        # adashib chiqarilgan bo‘lsa, bir bosishda qaytadi
+        assert "yana guruhdasiz" in text(await env.tap(ADMIN, "sr:1"), 10) and env.db.by_tg(10)["id"] == 1
+        await env.tap(ADMIN, "sr:1")
+        # o‘zi qayta ro‘yxatdan o‘tsa ham (boshqa guruhga, ismi boshqacha yozilsa ham), natijalari tiklanadi
+        await env.tap(ADMIN, "sdd:1")
+        await env.tap(ADMIN, "ga:2")
+        await env.say(ADMIN, "Vali Aliyev")
+        await env.say(10, f"/start {env.db.group(2)['code']}")
+        await env.phone(10)
+        await env.say(10, "Aliyev Vali")
+        st = env.db.by_tg(10)
+        assert (st["id"], st["group_id"]) == (1, 2) and env.db.history(1, 1) == [100] and len(env.db.students(2)) == 1
+        # «Telegramdan uzish» avvalgidek
+        await env.tap(ADMIN, "su:2")
+        assert env.db.student(2)["active"] and not env.db.by_tg(11) and code
+    run(go())
+
+
+def test_daily_backup(tmp_path):
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        env.db.put("backup_day", "2000-01-01")
+        k = len(env.s.sent)
+        assert await env.app.backup(force=True)
+        docs = [m for m in env.s.sent[k:] if type(m).__name__ == "SendDocument"]
+        assert [m.chat_id for m in docs] == [ADMIN]         # faqat ustozga
+        assert not await env.app.backup()                   # shu kuni ikkinchi marta emas
+        f = next((tmp_path / "zaxira").glob("dars-*.db"))
+        copy = DB(f)                                        # nusxadan bot to‘liq ishlay oladi
+        assert [x["name"] for x in copy.students(1)] == [x["name"] for x in env.db.students(1)]
+        copy.c.close()
+        for i in range(1, 20):
+            (tmp_path / "zaxira" / f"dars-2020-01-{i:02}.db").write_bytes(b"x")
+        await env.app.backup(force=True)
+        assert len(list((tmp_path / "zaxira").glob("dars-*.db"))) == 14 and f.exists()
+        assert not [m for m in await env.say(10, "/zaxira") if type(m).__name__ == "SendDocument"]
+    run(go())
+
+
 def test_register_choose_group_and_move(tmp_path):
     async def go():
         env = Env(tmp_path)

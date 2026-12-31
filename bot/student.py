@@ -81,10 +81,17 @@ async def next_step(m, tg, app):
         if not groups:
             return await m.answer("Hali guruh ochilmagan. Ustoz guruh ochgach, /start ni bosing.")
         return await m.answer("Guruhingizni tanlang:", reply_markup=ikb(*[[(x["name"], f"gr:{x['id']}")] for x in groups[:90]]))
+    # avval guruhdan chiqarilgan o‘quvchi qaytdi: natijalari o‘zi bilan tiklanadi
+    back = app.db.former(tg, j["phone"])
     # ustoz oldindan kiritgan ro‘yxatda shu ism bo‘lsa, o‘sha o‘quvchiga ulanadi
     key = sorted(g.norm(j["name"]).split())
     same = next((s for s in app.db.students(grp["id"]) if not s["tg_id"] and sorted(g.norm(s["name"]).split()) == key), None)
-    if same:
+    if back:
+        if same and not app.db.one("SELECT 1 FROM subs WHERE student_id=?", same["id"]):
+            app.db.x("DELETE FROM students WHERE id=?", same["id"])     # ro‘yxatdagi bo‘sh nusxasi ikkilanmasin
+        app.db.x("UPDATE students SET active=1, tg_id=?, phone=?, name=?, group_id=?, joined=? WHERE id=?",
+                 tg, j["phone"], j["name"], grp["id"], time.time(), back["id"])
+    elif same:
         app.db.x("UPDATE students SET tg_id=?, phone=? WHERE id=?", tg, j["phone"], same["id"])
     else:
         app.db.add_student(grp["id"], j["name"], tg, phone=j["phone"])
@@ -155,6 +162,12 @@ async def myid(m: Message):
 async def holat(m: Message, app: App):
     if m.from_user.id in app.cfg.admins:
         await m.answer(await health.text(app.bot))
+
+
+@r.message(Command("zaxira"))
+async def zaxira(m: Message, app: App):
+    if m.from_user.id in app.cfg.admins and not await app.backup(force=True):
+        await m.answer("❌ Zaxira nusxa yuborilmadi, keyinroq urinib ko‘ring.")
 
 
 @r.message(Command("kalit"))

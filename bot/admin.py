@@ -189,8 +189,32 @@ async def c_move_do(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith(("su:", "sd:")))
 async def c_student_do(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
-    app.db.x("UPDATE students SET tg_id=NULL, active=? WHERE id=?", int(c.data.startswith("su:")), s["id"])
-    await show(c, *group_view(app, s["group_id"]))
+    if c.data.startswith("su:"):
+        app.db.x("UPDATE students SET tg_id=NULL WHERE id=?", s["id"])
+        return await show(c, *group_view(app, s["group_id"]))
+    n = app.db.one("SELECT COUNT(*) n FROM subs WHERE student_id=?", s["id"])["n"]
+    await show(c, f"<b>{e(s['name'])}</b> «{e(app.db.group(s['group_id'])['name'])}» guruhidan chiqarilsinmi?\n"
+                  f"U testlarni ko‘rmay qoladi. Natijalari ({n} ta test) saqlanadi, qaytsa tiklanadi.",
+               ikb([("Ha, chiqarilsin", f"sdd:{s['id']}"), ("Yo‘q", f"s:{s['id']}")]))
+
+
+@r.callback_query(F.data.startswith("sdd:"))
+async def c_remove(c: CallbackQuery, app: App):
+    s = app.db.student(ints(c)[0])
+    if s["active"]:
+        app.db.remove(s["id"])
+    await show(c, f"<b>{e(s['name'])}</b> guruhdan chiqarildi. Natijalari saqlab qo‘yildi.",
+               ikb([("↩️ Qaytarish", f"sr:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
+
+
+@r.callback_query(F.data.startswith("sr:"))
+async def c_restore(c: CallbackQuery, app: App):
+    s = app.db.student(ints(c)[0])
+    ok = app.db.restore(s["id"])
+    await show(c, *group_view(app, s["group_id"]), toast=f"✅ {s['name']} qaytarildi"[:190] if ok else "O‘quvchi allaqachon guruhda yoki guruh o‘chirilgan.")
+    s = app.db.student(s["id"])
+    if ok and s["tg_id"]:
+        await app.send(s["tg_id"], "Siz yana guruhdasiz.\n\n" + app.pending_text(s), reply_markup=app.menu(s["tg_id"]))
 
 
 # ---------------- testlar
@@ -804,5 +828,6 @@ async def t_key(m: Message, state: FSMContext, app: App):
         t["keys"][i] = g.clean_key(t["types"][i], mt[1], lab[i])
     except ValueError as ex:
         return await m.answer(f"❌ {e(str(ex))}")
-    app.db.set_keys(t["id"], t["keys"])
-    await m.answer(f"✅ {lab[i]}-savol kaliti: <b>{e(t['keys'][i])}</b>. Natijalar yangi kalit bilan hisoblanadi.")
+    n = app.db.set_keys(t["id"], t["keys"])
+    await m.answer(f"✅ {lab[i]}-savol kaliti: <b>{e(t['keys'][i])}</b>. "
+                   + (f"Hamma urinish qayta hisoblandi, {n} ta o‘quvchining natijasi o‘zgardi." if n else "Topshirilgan natijalar o‘zgarmadi."))

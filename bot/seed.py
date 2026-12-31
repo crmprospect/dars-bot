@@ -63,6 +63,7 @@ def load(app) -> list[str]:
             if old:
                 app.db.x("UPDATE tests SET types=?, keys=?, topics=? WHERE id=?", json.dumps(types),
                          json.dumps(keys, ensure_ascii=False), json.dumps(topics, ensure_ascii=False), old["id"])
+                app.db.recount(old["id"])
             elif not old_digest:
                 app.db.add_test(title, types, keys, topics, level, bool(d.get("exam")))
             app.db.put(mark, digest)

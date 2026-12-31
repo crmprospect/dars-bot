@@ -29,7 +29,9 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
 - `m`: moslashtirish savoli, titulda bitta quti ichida 33, 34, 35 (A–F). `m*100` = 100 ta savol, 300 ta javob, har javob bir ball; mavzu oralig‘i savol raqamida (1–100). `6*300` va har uch qatorga «N-savol (33, 34, 35): mavzu» yozilgan fayl o‘zi shunga aylantiriladi.
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).
-- Kalit tuzatilsa, natijalar yangi kalit bilan qayta hisoblanadi.
+- Kalit tuzatilsa, hamma urinish yangi kalit bilan qayta hisoblanadi va eng yaxshisi qayta tanlanadi. Javoblari saqlanmagan eski urinishlar (2026-12-31 gacha) avvalgi foizida qoladi.
+- Guruhdan chiqarilgan o‘quvchining natijalari saqlanadi: «↩️ Qaytarish» yoki o‘zi qayta ro‘yxatdan o‘tishi bilan tiklanadi.
+- Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
 
 ## Tuzilishi
 `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.

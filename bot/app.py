@@ -18,6 +18,7 @@ log = logging.getLogger("dars")
 e = html.escape
 WEB_VERSION = "7"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
+BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
 OLD_TESTS = "⏰ Muddat va natijalar"     # avvalgi menyu tugmasi, eski klaviaturalarda qolgan
 
 
@@ -33,6 +34,7 @@ class App:
         self.tasks = set()
         self.picked = {}        # ustoz bir nechta dars belgilayotganda: (ustoz, guruh) -> darslar
         self.plan = {}          # ustoz test ochayotganda: ustoz -> {n, tids, due, gids}
+        self.backup_at = 0      # keyingi zaxira urinishi vaqti
         self.relevel = {}       # daraja o‘zgargan o‘quvchi: (eski daraja, vaqt)
 
     def spawn(self, coro):
@@ -322,6 +324,34 @@ class App:
             if s["tg_id"] and s["level"] != old and self.db.agenda(s, time.time())[0]:
                 await self.send(s["tg_id"], "Testlaringiz yangilandi.\n" + self.pending_text(s), reply_markup=self.menu(s["tg_id"]))
 
+    async def backup(self, force=False) -> bool:
+        """Kuniga bir marta bazaning nusxasi serverga (data/zaxira) va ustozning Telegramiga saqlanadi."""
+        now = dt.datetime.now(self.cfg.tz)
+        day = now.date().isoformat()
+        if not force and (now.hour < 3 or time.time() < self.backup_at or self.db.get("backup_day") == day):
+            return False
+        self.backup_at = time.time() + 3600     # ketmasa, bir soatdan keyin qayta uriniladi
+        data = self.db.dump()
+        d = self.cfg.data_dir / "zaxira"
+        d.mkdir(exist_ok=True)
+        tmp = d / "yangi.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(d / f"dars-{day}.db")
+        for old in sorted(d.glob("dars-*.db"))[:-BACKUPS]:
+            old.unlink()
+        ok = False
+        for a in self.cfg.admins:
+            try:
+                await self.bot.send_document(a, BufferedInputFile(data, f"dars-{day}.db"), disable_notification=not force, caption=(
+                    "🗄 Zaxira nusxa. Server buzilsa, natijalar shu fayldan tiklanadi.\n"
+                    "Unda o‘quvchilar ismi, telefoni va test kalitlari bor, boshqalarga yubormang."))
+                ok = True
+            except TelegramAPIError as ex:
+                log.warning("zaxira ketmadi: %s", ex)
+        if ok:
+            self.db.put("backup_day", day)
+        return ok
+
     async def tick(self):
         await self.flush_levels()
         exams = {}
@@ -332,6 +362,7 @@ class App:
                 await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
         for tid, gids in exams.items():
             await self.finish_exam(tid, gids, "muddat tugadi")
+        await self.backup()
 
     async def scheduler(self):
         await asyncio.sleep(20)     # bot o‘chiq payt kelgan javoblar avval qabul qilinsin

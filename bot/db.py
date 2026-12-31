@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES groups(id),
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
   level INTEGER NOT NULL DEFAULT 0,
-  phone TEXT, joined REAL NOT NULL DEFAULT 0);  -- 0: darajani o‘zi tanlaydi; 1, 2: ustoz belgilagan
+  phone TEXT, joined REAL NOT NULL DEFAULT 0, was_tg INTEGER);  -- 0: darajani o‘zi tanlaydi; 1, 2: ustoz belgilagan
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS subs(
 -- har bir urinish: umumiy foiz va mavzular foizi [[mavzu, foiz], ...]
 CREATE TABLE IF NOT EXISTS attempts(
   id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
-  student_id INTEGER NOT NULL REFERENCES students(id), at REAL NOT NULL, pct INTEGER NOT NULL, topics TEXT NOT NULL);
+  student_id INTEGER NOT NULL REFERENCES students(id), at REAL NOT NULL, pct INTEGER NOT NULL, topics TEXT NOT NULL,
+  answers TEXT);                       -- kalit tuzatilsa, urinish qayta hisoblanadi; eski urinishlarda NULL
 CREATE INDEX IF NOT EXISTS attempts_i ON attempts(test_id, student_id);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
@@ -50,16 +51,28 @@ class DB:
         for table, col, kind in (("groups", "active", "INTEGER NOT NULL DEFAULT 1"), ("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
-                                 ("subs", "first_at", "REAL")):
+                                 ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
                           "(SELECT 1 FROM attempts a WHERE a.test_id=s.test_id AND a.student_id=s.student_id)"):
             t, s = self.test(r["test_id"]), self.sub(r["test_id"], r["student_id"])     # eski javoblar birinchi urinish bo‘ladi
             self._attempt(t, r["student_id"], s["answers"], r["at"])
+        if self.one("PRAGMA user_version")[0] < 2:
+            self._fill_answers()
         if self.one("PRAGMA user_version")[0] < 1:      # avval standart daraja 1 edi, endi «o‘zi tanlaydi»
             self.x("UPDATE students SET level=0 WHERE level=1")
-            self.x("PRAGMA user_version=1")
+        self.x("PRAGMA user_version=2")
+
+    def _fill_answers(self):
+        """Eski urinishlarda javoblar saqlanmagan. Eng yaxshisiniki subs jadvalida bor, shu urinishga yoziladi."""
+        for r in self.all("SELECT test_id, student_id FROM subs"):
+            t, s = self.test(r["test_id"]), self.sub(r["test_id"], r["student_id"])
+            p = g.result(t, s["answers"])
+            a = self.one("SELECT id FROM attempts WHERE test_id=? AND student_id=? AND pct=? AND answers IS NULL ORDER BY id DESC",
+                         t["id"], r["student_id"], p)
+            if a:
+                self.x("UPDATE attempts SET answers=? WHERE id=?", json.dumps(s["answers"], ensure_ascii=False), a["id"])
 
     def all(self, q, *a):
         return self.c.execute(q, a).fetchall()
@@ -115,14 +128,69 @@ class DB:
         return self.x("INSERT INTO students(group_id,name,tg_id,level,phone,joined) VALUES(?,?,?,?,?,?)",
                       gid, name, tg, level, phone, time.time()).lastrowid
 
+    def remove(self, sid):
+        """Guruhdan chiqaradi. Natijalari saqlanadi, qaytsa tiklanadi."""
+        self.x("UPDATE students SET was_tg=COALESCE(tg_id, was_tg), tg_id=NULL, active=0 WHERE id=?", sid)
+
+    def restore(self, sid) -> bool:
+        """Ustoz «Qaytarish»ni bosdi: o‘quvchi avvalgi guruhiga natijalari bilan qaytadi."""
+        s = self.student(sid)
+        if not s or s["active"] or not self.group(s["group_id"])["active"]:
+            return False
+        tg = s["was_tg"] if s["was_tg"] and not self.by_tg(s["was_tg"]) else None
+        self.x("UPDATE students SET active=1, tg_id=? WHERE id=?", tg, sid)
+        return True
+
+    def former(self, tg, phone):
+        """Avval chiqarilgan shu o‘quvchi (Telegrami yoki raqami bo‘yicha), natijasi bori birinchi."""
+        return self.one("SELECT s.* FROM students s WHERE active=0 AND tg_id IS NULL AND (was_tg=? OR phone=?) "
+                        "ORDER BY EXISTS(SELECT 1 FROM subs WHERE student_id=s.id) DESC, id DESC", tg, phone)
+
+    def dump(self) -> bytes:
+        """Bazaning to‘liq nusxasi (ishlab turgan paytda ham buzilmagan chiqadi)."""
+        c = sqlite3.connect(":memory:")
+        try:
+            self.c.backup(c)
+            return c.serialize()
+        finally:
+            c.close()
+
     # ---- testlar
     def add_test(self, title, types, keys, topics, level=0, exam=False):
         return self.x("INSERT INTO tests(title,types,keys,topics,created,level,exam) VALUES(?,?,?,?,?,?,?)",
                       title, json.dumps(types), json.dumps(keys, ensure_ascii=False),
                       json.dumps(topics, ensure_ascii=False), time.time(), level, int(exam)).lastrowid
 
-    def set_keys(self, tid, keys):
+    def set_keys(self, tid, keys) -> int:
+        """Kalitni almashtiradi va hamma urinishni qayta hisoblaydi. Natijasi o‘zgargan o‘quvchilar soni qaytadi."""
         self.x("UPDATE tests SET keys=? WHERE id=?", json.dumps(keys, ensure_ascii=False), tid)
+        return self.recount(tid)
+
+    def recount(self, tid) -> int:
+        """Har urinish foizi yangi kalitda hisoblanadi, eng yaxshi urinish qayta tanlanadi."""
+        t, changed = self.test(tid), 0
+        self.x("BEGIN")
+        try:
+            for r in self.all("SELECT student_id, answers FROM subs WHERE test_id=?", tid):
+                best, diff = json.loads(r["answers"]), False
+                if len(best) != len(t["types"]):
+                    continue
+                for a in self.all("SELECT * FROM attempts WHERE test_id=? AND student_id=? AND answers IS NOT NULL ORDER BY id",
+                                  tid, r["student_id"]):
+                    ans = json.loads(a["answers"])
+                    p, tops = g.result(t, ans), json.dumps(g.by_topic(t, g.marks(t, ans)), ensure_ascii=False)
+                    diff |= p != a["pct"]
+                    self.x("UPDATE attempts SET pct=?, topics=? WHERE id=?", p, tops, a["id"])
+                    if p >= g.result(t, best):
+                        best = ans
+                self.x("UPDATE subs SET answers=? WHERE test_id=? AND student_id=?",
+                       json.dumps(best, ensure_ascii=False), tid, r["student_id"])
+                changed += diff
+            self.x("COMMIT")
+        except BaseException:
+            self.x("ROLLBACK")
+            raise
+        return changed
 
     def test(self, tid):
         r = self.one("SELECT * FROM tests WHERE id=?", tid)
@@ -223,8 +291,9 @@ class DB:
         return {**dict(r), "answers": json.loads(r["answers"])} if r else None
 
     def _attempt(self, test, sid, answers, at):
-        self.x("INSERT INTO attempts(test_id,student_id,at,pct,topics) VALUES(?,?,?,?,?)", test["id"], sid, at,
-               g.result(test, answers), json.dumps(g.by_topic(test, g.marks(test, answers)), ensure_ascii=False))
+        self.x("INSERT INTO attempts(test_id,student_id,at,pct,topics,answers) VALUES(?,?,?,?,?,?)", test["id"], sid, at,
+               g.result(test, answers), json.dumps(g.by_topic(test, g.marks(test, answers)), ensure_ascii=False),
+               json.dumps(answers, ensure_ascii=False))
 
     def add_sub(self, test, sid, answers, at):
         """Birinchi yoki qayta urinish. Eng yaxshi natija saqlanadi."""
