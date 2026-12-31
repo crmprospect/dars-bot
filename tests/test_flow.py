@@ -281,7 +281,7 @@ def test_lessons_open_by_themselves(tmp_path):
         assert len(env.db.all("SELECT 1 FROM opens")) == 1
         assert "ochiq emas" in str(await env.tap(ADMIN, f"end:{ids['1', 1]}:1"))
         # ustoz natijani ko‘radi
-        assert "1-dars, 1-daraja: 1/4" in str(await env.tap(ADMIN, "tb:1"))
+        assert "1-dars, 1-daraja: 1/3" in str(await env.tap(ADMIN, "tb:1"))
         out = text(await env.tap(ADMIN, f"o:{ids['2', 1]}:1"))
         assert "doim ochiq" in out and "hali yubormagan:\n• Aliyev Vali" in out and "Navbati kelmaganlar:\n• Sobirov Anvar\n• Yangi Bola" in out
         rep = text(await env.tap(ADMIN, f"r:{ids['1', 1]}:1"), ADMIN)
@@ -294,6 +294,54 @@ def test_lessons_open_by_themselves(tmp_path):
         assert not await env.tap(10, "sny")
         out = await env.tap(ADMIN, "sny")
         assert buttons(out, 10) == ["✍️ 2-dars, 1-daraja"] and buttons(out, 11) == ["✍️ 1-dars, 2-daraja"] and "3 ta o‘quvchiga" in text(out, ADMIN)
+    run(go())
+
+
+def test_student_who_joins_later_starts_from_chosen_lesson(tmp_path):
+    good, bad = ("A", "B", "F", "Mehrob"), ("A", "B", "F", "x")
+
+    async def go():
+        from bot import progress
+        env = Env(tmp_path)
+        code = await setup(env)
+        for n in (1, 2, 8, 9, 10, 11):
+            for lv in (1, 2):
+                await env.say(ADMIN, data={**TEST, "title": f"{n}-dars testi", "level": lv})
+        ids = {(t["title"].split("-")[0], t["level"]): t["id"] for t in env.db.tests()}
+        # bittasi 8-darsdan, ikkinchisi 10-darsdan; guruhdagi boshqalar o‘z joyida qoladi
+        assert "'st:1:8'" in str(await env.tap(ADMIN, "ss:1"))
+        out = await env.tap(ADMIN, "st:1:8")
+        assert "8-darsdan boshlaydi" in str(out) and buttons(out, 10) == ["✍️ 8-dars, 1-daraja", "✍️ 8-dars, 2-daraja"] and not text(out, 11)
+        assert not text(await env.tap(ADMIN, "st:1:8"), 10)     # o‘zgarmagan bo‘lsa qayta xabar yo‘q
+        out = await env.tap(ADMIN, "gt:1:10")
+        assert "Guruhda hozir bor" in text(out) and not text(out, 10) and env.db.student(2)["start"] == 1
+        await env.say(14, f"/start {code}")
+        await env.phone(14)
+        assert buttons(await env.say(14, "Yangi Bola"), 14) == ["✍️ 10-dars, 1-daraja", "✍️ 10-dars, 2-daraja"]
+        assert buttons(await env.say(11, "🔄 Yangilash"), 11) == ["✍️ 1-dars, 1-daraja", "✍️ 1-dars, 2-daraja"]
+        # navbat shu darsdan davom etadi; oldingi darslar chiqmaydi, qarz ham, kamchilik ham emas
+        assert "mos emas" in text(await env.say(14, data=ans(*good, t=ids["2", 1])))
+        assert "Avval «10-dars testi, 1-daraja»" in text(await env.say(14, data=ans(*good, t=ids["11", 1])))
+        assert buttons(await env.say(14, data=ans(*good, t=ids["10", 1])), 14) == ["✍️ 10-dars, 2-daraja", "✍️ 11-dars, 1-daraja"]
+        assert env.db.progress(env.db.by_tg(14)) == [(1, 1, 2), (2, 0, 2)]
+        page = text(await env.tap(ADMIN, f"o:{ids['2', 1]}:1"))
+        assert "Yangi Bola" not in page and "Aliyev" not in page and "Karimova" in page
+        assert "2-dars, 1-daraja: 0/2" in str(await env.tap(ADMIN, "tb:1"))
+        assert "Yangi Bola" not in text(await env.tap(ADMIN, f"r:{ids['1', 1]}:1"))
+        assert progress.student(env.db, env.db.by_tg(14), 30, env.app.cfg.tz).lessons == "1/4"
+        # oldin 81% dan past ishlagan darsi boshlaydigan darsidan oldin qolsa, navbatni to‘smaydi, natijasi saqlanadi
+        await env.say(11, data=ans(*bad, t=ids["1", 1]))
+        out = await env.tap(ADMIN, "st:2:9")
+        assert buttons(out, 11) == ["✍️ 9-dars, 1-daraja", "✍️ 9-dars, 2-daraja"] and env.db.history(ids["1", 1], 2) == [75]
+        # butun guruh: alohida bosilgandagina, faqat ustoz bosa oladi
+        assert not text(await env.tap(10, "gta:1:10")) and env.db.student(1)["start"] == 8
+        out = await env.tap(ADMIN, "gta:1:10")
+        assert {s["start"] for s in env.db.students(1)} == {10} and buttons(out, 10) == ["✍️ 10-dars, 1-daraja", "✍️ 10-dars, 2-daraja"]
+        assert buttons(out, 14) == ["✍️ 10-dars, 2-daraja", "✍️ 11-dars, 1-daraja"] and "3 ta o‘quvchiga" in text(out, ADMIN)
+        # orqaga qaytarsa ham bo‘ladi
+        assert buttons(await env.tap(ADMIN, "st:1:1"), 10) == ["✍️ 1-dars, 1-daraja", "✍️ 1-dars, 2-daraja"]
+        for d in ("gf:1", "gt:1:10", "g:1", "s:1", "ss:4"):
+            assert await env.tap(ADMIN, d), d
     run(go())
 
 

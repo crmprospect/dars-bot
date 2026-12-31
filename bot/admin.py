@@ -62,6 +62,7 @@ def group_view(app, gid):
     return text, ikb([("👤 O‘quvchilar", f"gs:{gid}"), ("➕ Ro‘yxat kiritish", f"ga:{gid}")],
                      [("📝 Shu guruh testlari va natijalari", f"tg:{gid}")],
                      [("🎚 Darajalar", f"lv:{gid}"), ("✏️ Guruh nomi", f"gn:{gid}")],
+                     [(f"🚩 Yangi o‘quvchi {grp['start']}-darsdan boshlaydi", f"gf:{gid}")] if app.db.lessons() else [],
                      [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")])
 
 
@@ -155,14 +156,71 @@ async def c_level(c: CallbackQuery, app: App):
 
 @r.callback_query(F.data.startswith("s:"))
 async def c_student(c: CallbackQuery, app: App):
-    s = app.db.student(ints(c)[0])
+    await student_page(c, app, ints(c)[0])
+
+
+async def student_page(c, app, sid, toast=None):
+    s = app.db.student(sid)
     done = [(t, h) for x in reversed(app.lessons()) for t in x if (h := app.db.history(t["id"], s["id"]))]
     res = "".join(f"\n• {e(g.name(t))}: {' → '.join(f'{p}%' for p in h[-8:])}" for t, h in done[-30:])
     await show(c, f"👤 <b>{e(s['name'])}</b>\nGuruhi: {e(app.db.group(s['group_id'])['name'])}\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
         [("📊 Ota-onasi uchun hisobot", f"ru:{s['id']}")],
+        [(f"🚩 {s['start']}-darsdan boshlaydi", f"ss:{s['id']}")] if app.db.lessons() else [],
         [("🔀 Boshqa guruhga o‘tkazish", f"sm:{s['id']}")] if len(app.db.groups()) > 1 else [],
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],
-        [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
+        [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]), toast)
+
+
+# ---------------- boshlaydigan dars: guruhga keyin qo‘shilgan o‘quvchi oldingi darslarni ishlashi shart emas
+def start_rows(app, cb, now):
+    ns = sorted({n for t in app.db.lessons() if (n := g.lesson_no(t["title"])) is not None})[:80]
+    row = [(f"✅ {n}" if n == now else str(n), f"{cb}:{n}") for n in ns]
+    return [row[i:i + 5] for i in range(0, len(row), 5)]
+
+
+@r.callback_query(F.data.startswith("ss:"))
+async def c_start(c: CallbackQuery, app: App):
+    s = app.db.student(ints(c)[0])
+    await show(c, f"🚩 <b>{e(s['name'])}</b> qaysi darsdan boshlasin?\nUndan oldingi darslar unga chiqmaydi va talab qilinmaydi. "
+                  "Tanlasangiz, o‘quvchiga yangi testlari darrov boradi.", ikb(*start_rows(app, f"st:{s['id']}", s["start"]), [("⬅️ Orqaga", f"s:{s['id']}")]))
+
+
+@r.callback_query(F.data.startswith("st:"))
+async def c_start_do(c: CallbackQuery, app: App):
+    sid, n = ints(c)
+    old = app.db.student(sid)
+    app.db.x("UPDATE students SET start=? WHERE id=?", n, sid)
+    await student_page(c, app, sid, f"✅ {n}-darsdan boshlaydi")
+    if old["start"] != n:
+        app.spawn(app.send_agendas(None, [app.db.student(sid)]))
+
+
+@r.callback_query(F.data.startswith("gf:"))
+async def c_group_start(c: CallbackQuery, app: App):
+    gid = ints(c)[0]
+    grp = app.db.group(gid)
+    await show(c, f"🚩 <b>{e(grp['name'])}</b>: guruhga endi qo‘shiladigan o‘quvchi qaysi darsdan boshlasin?\n"
+                  "Undan oldingi darslar unga chiqmaydi va talab qilinmaydi.", ikb(*start_rows(app, f"gt:{gid}", grp["start"]), [("⬅️ Orqaga", f"g:{gid}")]))
+
+
+@r.callback_query(F.data.startswith("gt:"))
+async def c_group_start_do(c: CallbackQuery, app: App):
+    gid, n = ints(c)
+    app.db.x("UPDATE groups SET start=? WHERE id=?", n, gid)
+    k = sum(s["start"] != n for s in app.db.students(gid))
+    if not k:
+        return await show(c, *group_view(app, gid), toast=f"✅ Yangi o‘quvchi {n}-darsdan boshlaydi")
+    await show(c, f"✅ Endi qo‘shiladigan o‘quvchi {n}-darsdan boshlaydi.\n\nGuruhda hozir bor o‘quvchilar-chi? Ulardan {k} tasi boshqa darsdan boshlagan. "
+                  f"Hammasini {n}-darsga o‘tkazsangiz, oldingi darslar ulardan talab qilinmaydi va har biriga yangi testlari boradi.",
+               ikb([(f"Hamma {n}-darsdan boshlasin", f"gta:{gid}:{n}")], [("Yo‘q, faqat yangilar", f"g:{gid}")]))
+
+
+@r.callback_query(F.data.startswith("gta:"))
+async def c_group_start_all(c: CallbackQuery, app: App):
+    gid, n = ints(c)
+    app.db.x("UPDATE students SET start=? WHERE group_id=? AND active=1", n, gid)
+    await show(c, *group_view(app, gid), toast=f"✅ Hamma {n}-darsdan boshlaydi")
+    app.spawn(app.send_agendas(c.from_user.id, [s for s in app.db.students(gid) if s["tg_id"]]))
 
 
 @r.callback_query(F.data.startswith("sm:"))
@@ -340,9 +398,10 @@ def group_tests(app, gid):
 
 
 def group_lessons(app, gid):
-    n = len(app.db.students(gid))
+    st = app.db.students(gid)
+    n = lambda t: sum(app.db.applies(t, s) for s in st)  # noqa: E731
     return f"👥 <b>{e(app.db.group(gid)['name'])}</b>, dars testlari\nNecha kishi {g.PASS}% dan o‘tgani ko‘rsatilgan. Darsni bossangiz, ismlari chiqadi.", ikb(
-        *[[(f"{g.name(t).replace(' testi', '')}: {app.db.passed_count(t['id'], gid)}/{n}", f"o:{t['id']}:{gid}")] for t in app.db.lessons()[:90]],
+        *[[(f"{g.name(t).replace(' testi', '')}: {app.db.passed_count(t['id'], gid)}/{n(t)}", f"o:{t['id']}:{gid}")] for t in app.db.lessons()[:90]],
         [("⬅️ Orqaga", f"tg:{gid}")])
 
 
@@ -449,7 +508,7 @@ def test_view(app, tid):
     else:
         text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
     if g.section(t) == "d":
-        rows = [[(f"📊 {x['name']}: {app.db.passed_count(tid, x['id'])}/{len(app.db.students(x['id']))} o‘tdi", f"o:{tid}:{x['id']}")] for x in app.db.groups()[:80]]
+        rows = [[(f"📊 {x['name']}: {app.db.passed_count(tid, x['id'])}/{sum(app.db.applies(t, s) for s in app.db.students(x['id']))} o‘tdi", f"o:{tid}:{x['id']}")] for x in app.db.groups()[:80]]
         return text + "\n" + ALWAYS + (" Natijani ko‘rish uchun guruhni bosing." if rows else ""), ikb(
             *rows, [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(t))])
     opened = [(x, o) for x in app.db.groups() if (o := app.db.open_(tid, x["id"]))]

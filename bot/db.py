@@ -9,12 +9,14 @@ from . import grading as g
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
-  active INTEGER NOT NULL DEFAULT 1);
+  active INTEGER NOT NULL DEFAULT 1,
+  start INTEGER NOT NULL DEFAULT 1);   -- yangi qo‘shilgan o‘quvchi boshlaydigan dars raqami
 CREATE TABLE IF NOT EXISTS students(
   id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES groups(id),
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
   level INTEGER NOT NULL DEFAULT 0,
-  phone TEXT, joined REAL NOT NULL DEFAULT 0, was_tg INTEGER);  -- 0: darajani o‘zi tanlaydi; 1, 2: ustoz belgilagan
+  phone TEXT, joined REAL NOT NULL DEFAULT 0, was_tg INTEGER,
+  start INTEGER NOT NULL DEFAULT 1);   -- level 0: ikkala daraja; 1, 2: ustoz belgilagan. start: undan oldingi darslar talab qilinmaydi
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
@@ -51,7 +53,8 @@ class DB:
         for table, col, kind in (("groups", "active", "INTEGER NOT NULL DEFAULT 1"), ("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
-                                 ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER")):
+                                 ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"),
+                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
@@ -125,8 +128,8 @@ class DB:
         return self.one("SELECT * FROM students WHERE tg_id=? AND active=1", tg)
 
     def add_student(self, gid, name, tg=None, level=0, phone=None):
-        return self.x("INSERT INTO students(group_id,name,tg_id,level,phone,joined) VALUES(?,?,?,?,?,?)",
-                      gid, name, tg, level, phone, time.time()).lastrowid
+        return self.x("INSERT INTO students(group_id,name,tg_id,level,phone,joined,start) VALUES(?,?,?,?,?,?,?)",
+                      gid, name, tg, level, phone, time.time(), self.group(gid)["start"]).lastrowid
 
     def remove(self, sid):
         """Guruhdan chiqaradi. Natijalari saqlanadi, qaytsa tiklanadi."""
@@ -207,9 +210,15 @@ class DB:
         return [self._test(r) for r in self.all("SELECT * FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
 
     @staticmethod
-    def applies(t, st) -> bool:
-        """Test shu o‘quvchigami? Ustoz daraja belgilagan o‘quvchiga faqat o‘sha daraja, belgilanmaganiga ikkalasi."""
-        return not t["level"] or st["level"] in (0, t["level"])
+    def before(t, st) -> bool:
+        """Dars o‘quvchi boshlaydigan darsdan oldinmi? Unday dars chiqmaydi va talab qilinmaydi."""
+        n = g.lesson_no(t["title"])
+        return g.section(t) == "d" and n is not None and n < st["start"]
+
+    def applies(self, t, st) -> bool:
+        """Test shu o‘quvchigami? Ustoz daraja belgilagan o‘quvchiga faqat o‘sha daraja; boshlaydigan darsidan
+        oldingi dars faqat uni ishlab bo‘lgan bo‘lsa hisobga olinadi."""
+        return (not t["level"] or st["level"] in (0, t["level"])) and not (self.before(t, st) and not self.sub(t["id"], st["id"]))
 
     def missing(self, t, st):
         return self.applies(t, st) and not self.sub(t["id"], st["id"])
@@ -272,7 +281,7 @@ class DB:
         Qolganini ustoz guruhga ochadi: navbatsiz, muddatigacha. MS namunasi 81% olinguncha, sertifikat bir marta."""
         out, busy = [], set()
         for t in self.lessons():
-            if t["level"] in busy or not self.applies(t, st) or self.passed(t, st["id"]):
+            if t["level"] in busy or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
                 continue
             busy.add(t["level"])
             out.append((t, None))
@@ -285,14 +294,14 @@ class DB:
 
     def locked(self, t, st):
         """Dars testining navbati kelmagan bo‘lsa, uni to‘sib turgan dars; aks holda None."""
-        if g.section(t) != "d" or not self.applies(t, st) or self.passed(t, st["id"]):
+        if g.section(t) != "d" or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
             return None
-        now = next(x for x in self.lessons() if x["level"] == t["level"] and not self.passed(x, st["id"]))
+        now = next(x for x in self.lessons() if x["level"] == t["level"] and not self.before(x, st) and not self.passed(x, st["id"]))
         return None if now["id"] == t["id"] else now
 
     def progress(self, st) -> list[tuple[int, int, int]]:
         """Dars testlari bo‘yicha yurgan yo‘li: [(daraja, o‘tgan darslari, hamma darslar)]"""
-        ts = [t for t in self.lessons() if self.applies(t, st)]
+        ts = [t for t in self.lessons() if self.applies(t, st) and not (self.before(t, st) and not self.passed(t, st["id"]))]
         return [(lv, sum(self.passed(t, st["id"]) for t in ts if t["level"] == lv), sum(t["level"] == lv for t in ts))
                 for lv in sorted({t["level"] for t in ts}, key=lambda n: n or 9)]
 

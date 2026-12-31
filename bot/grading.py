@@ -143,6 +143,12 @@ def order(title) -> tuple:
     return (0 if m[2] == "dars" else 1, m[2], int(m[1]), title) if m else (2, "", 0, title)
 
 
+def lesson_no(title):
+    """«10-dars testi» → 10; raqamli dars bo‘lmasa None."""
+    o = order(title)
+    return o[2] if o[0] == 0 else None
+
+
 def section(t) -> str:
     """Testlar bo‘limi: d — dars testlari, e — milliy sertifikat testi, n — MS test namunasi (savol shakllari bo‘yicha)."""
     return "e" if t["exam"] else "d" if t["level"] or order(t["title"])[0] == 0 else "n"

@@ -191,13 +191,14 @@ class App:
         """Botga ulangan hamma o‘quvchi."""
         return [s for x in self.db.groups() for s in self.db.students(x["id"]) if s["tg_id"]]
 
-    async def send_agendas(self, chat_id):
-        """Har o‘quvchiga hozirgi testlari va yangi tugmalari (ustoz bosganda)."""
+    async def send_agendas(self, chat_id=None, students=None):
+        """Har o‘quvchiga hozirgi testlari va yangi tugmalari (ustoz bosganda); chat_id — natija aytiladigan ustoz."""
         n = 0
-        for s in self.reachable():
+        for s in self.reachable() if students is None else [s for s in students if s["tg_id"]]:
             n += bool(await self.send(s["tg_id"], self.pending_text(s), reply_markup=self.menu(s["tg_id"])))
             await asyncio.sleep(0.05)
-        await self.send(chat_id, f"✅ {n} ta o‘quvchiga testlari yuborildi.")
+        if chat_id:
+            await self.send(chat_id, f"✅ {n} ta o‘quvchiga testlari yuborildi.")
 
     async def send_report(self, chat_id, tid, gid):
         reps = [report.build(self.db, self.db.test(tid), gid)]
