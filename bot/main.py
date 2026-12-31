@@ -8,7 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import ErrorEvent, LinkPreviewOptions
 
-from . import admin, config, health, matn, parents, seed, student
+from . import admin, config, health, matn, panel, parents, seed, student
 from .app import App
 from .db import DB
 
@@ -46,6 +46,7 @@ async def main():
         for a in cfg.admins:
             await app.send(a, "📚 Yangi testlar tayyor: " + html.escape(seed.short(new)) + ". Dars testlari navbati yetgan o‘quvchilarga o‘zi ochiladi, qolganini «📝 Testlar» bo‘limida siz ochasiz.", reply_markup=app.menu(a))
     app.spawn(app.scheduler())
+    app.spawn(panel.start(app))
     await dispatcher(app).start_polling(bot)
 
 

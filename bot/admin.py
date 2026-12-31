@@ -963,7 +963,10 @@ async def t_file(m: Message, app: App):
         items = json.loads(buf.getvalue().decode("utf-8-sig"))
     except ValueError:
         return await m.answer("❌ Fayl o‘qilmadi.")
-    items = items if isinstance(items, list) else [items]
+    await save_items(m, items if isinstance(items, list) else [items], app)
+
+
+async def save_items(m, items, app):
     texts = [d for d in items if isinstance(d, dict) and d.get("body")]
     if texts:
         await save_texts(m, texts, app)
@@ -993,9 +996,17 @@ async def t_group(m: Message, state: FSMContext, app: App):
 @r.message(S.roster, F.text)
 async def t_roster(m: Message, state: FSMContext, app: App):
     gid = (await state.get_data())["gid"]
+    n = add_roster(app, gid, m.text)
+    await state.clear()
+    t, kb = group_view(app, gid)
+    await m.answer(f"✅ {n} ta o‘quvchi qo‘shildi.\n\n" + t, reply_markup=kb)
+
+
+def add_roster(app, gid, text) -> int:
+    """Har qatorda bitta o‘quvchi; ismdan keyin 1 yoki 2 yozilsa, darajasi. Qo‘shilganlar sonini qaytaradi."""
     have = {s["name"].lower() for s in app.db.students(gid)}
     n = 0
-    for line in m.text.splitlines():
+    for line in text.splitlines():
         name = " ".join(re.sub(r"^\s*\d+\s*[.)]\s*", "", line).split())[:60]
         name, _, last = name.rpartition(" ") if re.search(r" [12]$", name) else (name, "", "")
         if name and name.lower() not in have:
@@ -1004,9 +1015,7 @@ async def t_roster(m: Message, state: FSMContext, app: App):
             n += 1
         elif last:      # ro‘yxatda bor o‘quvchining darajasi yangilanadi
             app.set_level(next(s for s in app.db.students(gid) if s["name"].lower() == name.lower()), int(last))
-    await state.clear()
-    t, kb = group_view(app, gid)
-    await m.answer(f"✅ {n} ta o‘quvchi qo‘shildi.\n\n" + t, reply_markup=kb)
+    return n
 
 
 @r.message(S.due, F.text)

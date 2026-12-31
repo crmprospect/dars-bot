@@ -53,6 +53,16 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const types = () => s.secs.flatMap(([t, n]) => Array(n * (t === "p" ? 2 : 1)).fill(t)).slice(0, 200);
 const labels = () => { let n = 0, h = false; return types().map(t => { h = t === "p" && !h; if (t !== "p" || h) n++; return t === "p" ? n + (h ? "a" : "b") : `${n}`; }); };
 const wr = t => t === "w" || t === "p";
+const clear = () => { try { localStorage.setItem(KEY, JSON.stringify({title: "", exam: s.exam, secs: s.secs, keys: [], tops: s.exam ? MSTOP : []})); } catch (e) {} };
+async function panel(api, data, fail) {
+  $("send").disabled = true;
+  try {
+    const r = await fetch(api + "/api", {method: "POST", headers: {"Content-Type": "application/json", "X-Init": tg ? tg.initData : ""}, body: JSON.stringify({op: "upload", items: JSON.parse(data)})}), d = await r.json();
+    const text = d.error || d.ok.join(" ");
+    if (d.error || text.includes("❌")) fail(text); else { clear(); history.back(); }
+  } catch (e) { fail("Server javob bermadi. Internetni tekshirib, qayta urining."); }
+  $("send").disabled = false;
+}
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
   const n = types().length;
@@ -139,9 +149,11 @@ $("send").onclick = () => {
   if (miss.length) return fail(`Kaliti kiritilmagan savollar: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? "…" : ""}`);
   for (const [a, b, n] of s.tops) if (!n.trim() || a < 1 || b < a || b > parseInt(lab.at(-1))) return fail(`Mavzu oralig‘ini tekshiring: ${a}–${b} ${n}`);
   const data = JSON.stringify({k: "test", title: s.title, level: s.exam ? 0 : s.level || 0, ...(s.exam ? {exam: 1} : {}), types: s.secs.filter(x => x[1]).map(x => x.join("*")).join(","), keys: ty.map((_, i) => s.keys[i].trim()), topics: s.tops});
+  const api = new URLSearchParams(location.search).get("api");
+  if (api) return panel(api, data, fail);        // boshqaruv sahifasidan ochilgan
   if (new TextEncoder().encode(data).length > 4096) return fail("Ma’lumot juda uzun. Yozma javoblar yoki mavzu nomlarini qisqartiring.");
   if (!tg || !tg.platform || tg.platform === "unknown") return fail("Sahifani Telegramdagi bot tugmasi orqali oching.");
-  try { localStorage.setItem(KEY, JSON.stringify({title: "", exam: s.exam, secs: s.secs, keys: [], tops: s.exam ? MSTOP : []})); } catch (e) {}
+  clear();
   tg.sendData(data);
 };
 kind(); secs(); tops();

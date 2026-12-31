@@ -13,6 +13,7 @@ class Config:
     web_url: str
     tz: ZoneInfo
     data_dir: Path
+    panel_url: str = ""         # boshqaruv sahifasi ma’lumot oladigan manzil: https://… (bo‘sh: sahifa o‘chiq)
 
 
 def load() -> Config:
@@ -23,4 +24,5 @@ def load() -> Config:
         raise SystemExit(".env da BOT_TOKEN va https:// bilan boshlanadigan WEB_URL bo‘lishi kerak")
     data = Path(os.getenv("DATA_DIR", "data"))
     data.mkdir(parents=True, exist_ok=True)
-    return Config(token, admins, web.rstrip("/") + "/", ZoneInfo(os.getenv("TIMEZONE", "Asia/Tashkent")), data)
+    panel = os.getenv("PANEL_URL", "").strip().rstrip("/")
+    return Config(token, admins, web.rstrip("/") + "/", ZoneInfo(os.getenv("TIMEZONE", "Asia/Tashkent")), data, panel if panel.startswith("https://") else "")

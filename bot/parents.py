@@ -162,10 +162,11 @@ async def c_group(c: CallbackQuery, app: App):
 async def c_group_all(c: CallbackQuery, app: App):
     left = [s for s in app.db.students(ints(c)[0]) if not app.db.parents(s["id"])]
     await c.answer("Tayyorlanyapti")
+    app.spawn(send_links(app, c.from_user.id, left))
 
-    async def go():
-        for s in left:
-            await app.send(c.from_user.id, invite(app, s))
-            await asyncio.sleep(0.3)
-        await app.send(c.from_user.id, f"✅ {len(left)} ta havola tayyor. Har birini o‘z ota-onasiga yo‘naltiring, havola bir kishiga ishlaydi.")
-    app.spawn(go())
+
+async def send_links(app, uid, left):
+    for s in left:
+        await app.send(uid, invite(app, s))
+        await asyncio.sleep(0.3)
+    await app.send(uid, f"✅ {len(left)} ta havola tayyor. Har birini o‘z ota-onasiga yo‘naltiring, havola bir kishiga ishlaydi.")

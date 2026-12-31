@@ -17,7 +17,10 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
-**📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Guruhda ham, o‘quvchida ham bitta test bo‘yicha hisobot bor. Bot ota-onalarga o‘zi hech narsa yubormaydi.
+**📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Guruhda ham, o‘quvchida ham bitta test bo‘yicha hisobot bor. Havola bilan ulangan ota-onalarga har test natijasi va yakshanba 19:00 da 7 kunlik hisobot o‘zi boradi (guruh → «👨‍👩‍👧 Ota-onalarni ulash»).
+
+## Boshqaruv sahifasi
+Ustozning hamma menyusi veb sahifada: `docs/panel.html` (Render), ma’lumotni bot serveridan oladi (`bot/panel.py`). Har so‘rovda Telegram imzosi va `ADMIN_IDS` tekshiriladi, sahifada va repoda hech qanday ma’lumot saqlanmaydi. Serverda bir marta yoqiladi: `bash ~/dars-bot/deploy/panel.sh` (443-port tashqaridan ochiq bo‘lsin; domen kerak emas), o‘chirish: `... panel.sh off`. Yoqilgach, botda «Boshqaruv» tugmasi chiqadi. Botdagi tugmalar avvalgidek ishlaydi.
 
 ## Yangi dars qo‘shish
 Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi va navbati yetgan o‘quvchilarga xabar beradi. Shifr kaliti va `.json` repoga qo‘yilmaydi.

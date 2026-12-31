@@ -1193,3 +1193,131 @@ def test_parents_get_results(tmp_path):
         db.remove(2)
         assert not db.parents()
     run(go())
+
+
+def init_data(uid, token="123456:" + "A" * 35, age=0, **kw):
+    """Telegram sahifaga beradigan imzolangan ma’lumot."""
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+    d = {"auth_date": str(int(time.time() - age)), "query_id": "q", "user": json.dumps({"id": uid, "first_name": "U"}), **kw}
+    key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    return urlencode({**d, "hash": hmac.new(key, "\n".join(f"{k}={d[k]}" for k in sorted(d)).encode(), hashlib.sha256).hexdigest()})
+
+
+def test_panel_only_for_teacher(tmp_path):
+    """Boshqaruv sahifasi: imzosiz, eskirgan yoki ustoz bo‘lmagan so‘rov hech narsa ololmaydi."""
+    async def go():
+        from aiohttp import ClientSession
+        from bot import panel
+        env = Env(tmp_path)
+        await setup(env)
+        assert await panel.start(env.app) is None and not env.s.sent[-1:] == ["SetChatMenuButton"]       # PANEL_URL yo‘q: yonmaydi
+        env.app.cfg.panel_url = "https://panel.uz"
+        run_ = await panel.start(env.app, "127.0.0.1", 0)
+        port = run_.addresses[0][1]
+        assert type(env.s.sent[-1]).__name__ == "SetChatMenuButton" and "panel.html?api=https" in env.s.sent[-1].menu_button.web_app.url
+        async with ClientSession() as ses:
+            async def call(auth, body, raw=None):
+                async with ses.post(f"http://127.0.0.1:{port}/api", data=raw or json.dumps(body), headers={"X-Init": auth, "Content-Type": "application/json"}) as r:
+                    assert r.headers["Access-Control-Allow-Origin"] == "https://x.uz" and r.headers["Cache-Control"] == "no-store"
+                    return r.status, await r.json()
+            good = init_data(ADMIN)
+            assert (await call(good, {"op": "home"}))[1]["ok"]["groups"][0]["name"] == "11-A"
+            for bad in ("", "user=1", init_data(10), init_data(ADMIN, "999999:" + "B" * 35), init_data(ADMIN, age=90000), init_data(ADMIN, age=-9000),
+                        good.replace("%22id%22%3A+1", "%22id%22%3A+2"), good[:-1] + ("0" if good[-1] != "0" else "1")):
+                st, d = await call(bad, {"op": "students", "gid": 1})
+                assert st == 403 and set(d) == {"error"}
+            assert (await call(good, {"op": "yoq"}))[0] == 400 and (await call(good, {"op": "card"}))[0] == 400 and (await call(good, None, "{"))[0] == 400
+            assert (await call(good, {"op": "card", "sid": 999}))[1]["error"] == "Bu o‘quvchi guruhda emas."
+        await run_.cleanup()
+    run(go())
+
+
+def test_panel_does_what_menus_do(tmp_path):
+    async def go():
+        from bot import panel
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B")
+        db = env.db
+
+        async def do(name, /, **kw):
+            k = len(env.s.sent)
+            x = await panel.OPS[name](env.app, ADMIN, **kw)
+            while env.app.tasks:
+                await asyncio.gather(*list(env.app.tasks))
+            return x, env.s.sent[k:]
+
+        async def fails(name, /, **kw):
+            with pytest.raises(panel.Bad):
+                await do(name, **kw)
+        kinds = lambda out, uid: [type(m).__name__ for m in out if getattr(m, "chat_id", 0) == uid]  # noqa: E731
+        q = {"types": "4*4", "keys": list("ABCD"), "topics": [[1, 4, "Imlo"]]}
+        x, _ = await do("upload", items=[{"title": f"{n}-dars testi", "level": lv, **q} for n in (1, 2) for lv in (1, 2)] + [{"title": f"{n}-namuna", **q} for n in (1, 2)])
+        assert len(x) == 6 and (await do("home"))[0]["lessons"] == [1, 2]
+        assert "allaqachon" in (await do("upload", items={"title": "1-namuna", **q}))[0][0]
+        x, out = await do("upload", items=[reading_test(1), reading_test(2)])
+        assert "2 ta matn" in x[0] and "Yangi matn" in text(out, 10)
+        t = {f"{x['title']}{x['level']}": x["id"] for x in db.tests()}
+        # ochish: muddat, guruhlar, xabar
+        ns = [t["1-namuna0"], t["2-namuna0"]]
+        assert "gacha" in (r := await do("open_tests", tids=ns, gids=[1], days=1))[0] and "Test ochildi" in text(r[1], 10)
+        for kw in ({"gids": []}, {"tids": []}, {"date": "2020-01-01T10:00"}, {"date": "x"}, {"tids": [t["1-dars testi1"]]}, {"gids": [77]}):
+            await fails("open_tests", **{"tids": ns, "gids": [1], "days": 1, **kw})
+        assert (await do("open_tests", tids=ns[:1], gids=[1, 2], date="2099-01-05T20:00"))[0] == "Ochildi: 05.01.2099 20:00 gacha"
+        await env.say(10, data=ans(*"ABCD", t=ns[0]))
+        await env.say(11, data=ans(*"ABAA", t=ns[0]))
+        rows = (await do("test_group", tid=ns[0], gid=1))[0]["rows"]
+        assert [(r["pct"], r["ok"]) for r in rows] == [(100, True), (50, False), (None, False)]
+        x = (await do("one_test", tid=ns[0]))[0]
+        assert x["groups"][0]["passed"] == 1 and x["groups"][0]["done"] == 2 and x["subs"] == 2 and [k[2] for k in x["keys"]] == list("ABCD")
+        assert (await do("set_key", tid=ns[0], i=2, key="a"))[0]["text"].startswith("3-savol: A. 2 ta") and db.history(ns[0], 1) == [75]
+        await fails("set_key", tid=ns[0], i=2, key="Z")
+        await fails("set_key", tid=ns[0], i=9, key="A")
+        # yakunlash hisobotni chatga yuboradi
+        x, out = await do("close_test", tid=ns[0], gid=1)
+        assert "SendPhoto" in kinds(out, ADMIN) and db.open_(ns[0], 1)["closed_at"]
+        await fails("close_test", tid=ns[0], gid=1)
+        await do("cancel_test", tid=ns[1], gid=1)
+        assert not db.open_(ns[1], 1)
+        # o‘quvchi kartasi va boshqarish
+        c = (await do("card", sid=1))[0]
+        assert c["avg"] == 75 and c["results"][0]["hist"] == [75] and c["road"] == [(1, 0, 2), (2, 0, 2)]
+        json.dumps(c)
+        await do("set_level", sid=1, level=2)
+        assert db.student(1)["level"] == 2
+        assert "2-dars" in text((await do("set_start", sid=1, n=2))[1], 10) and db.student(1)["start"] == 2
+        await fails("set_start", sid=1, n=40)
+        await do("set_start", gid=1, n=2, everyone=True)
+        assert {s["start"] for s in db.students(1)} == {2} and db.group(1)["start"] == 2
+        assert "11-B" in text((await do("move", sid=1, gid=2))[1], 10)
+        await do("remove", sid=1)
+        await fails("card", sid=1)
+        await do("restore", sid=1)
+        assert db.by_tg(10)["group_id"] == 2
+        await do("unlink", sid=1)
+        assert not db.by_tg(10)
+        # guruh, ro‘yxat, ota-ona
+        gid = (await do("group_new", name="  12-A "))[0]
+        assert "2 ta" in (await do("roster", gid=gid, names="1. Olimova Dilnoza 1\nSodiqov Umar"))[0] and [s["level"] for s in db.students(gid)] == [1, 0]
+        await fails("group_del", gid=gid)
+        await fails("group_name", gid=gid, name=" ")
+        _, out = await do("parent_links", gid=gid)
+        assert text(out, ADMIN).count("start=p_") == 2
+        _, out = await do("parent_link", sid=2)
+        await env.say(50, "/start " + text(out).split("?start=")[1].split()[0])
+        p = (await do("card", sid=2))[0]["parents"]
+        assert len(p) == 1 and next(s for s in (await do("students", gid=1))[0] if s["id"] == 2)["parents"] == 1
+        await do("parent_del", pid=p[0]["id"])
+        assert not db.parents(2)
+        # hisobot
+        s = (await do("stats", gid=1, days=0))[0]
+        assert s["rows"][0]["name"] == "Karimova Malika" and s["tests"]
+        for kw in ({"sid": 2, "days": 7}, {"sid": 2, "tid": ns[0]}, {"gid": 1, "days": 30}, {"gid": 1, "tid": ns[0]}, {"gid": 1, "everyone": True, "days": 0}):
+            assert "SendPhoto" in kinds((await do("send_report", **kw))[1], ADMIN)
+        m = (await do("tests"))[0]
+        assert [k["name"] for k in m["m"]] == ["Ilmiy matnlar"] and len(m["d"]) == 4 and m["n"][0]["state"] == "live"      # 11-B da hali ochiq
+        assert "saqlanmaydi" in text((await do("preview", tid=ns[0]))[1], ADMIN) and "yuborilyapti" in (await do("send_all"))[0]
+        await do("delete_test", tid=ns[1])
+        await fails("one_test", tid=ns[1])
+    run(go())

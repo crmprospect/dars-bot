@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Boshqaruv</title>
+<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="panel.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap" id="head"></div></header>
+<main class="wrap" id="main"><p class="empty">Ochilmoqda…</p></main>
+<nav class="nav" id="nav"></nav>
+<div id="toast" popover="manual" role="status"></div>
+<script>
+// Bu sahifada hech qanday ma’lumot saqlanmaydi: hammasi har safar bot serveridan, ustozning Telegram imzosi bilan so‘raladi.
+const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id), API = new URLSearchParams(location.search).get("api") || "";
+const S = {tab: "st", gid: 0, home: null, flt: 0, q: "", sec: "d", lvl: null, kind: 0, days: 30, pick: null};
+
+function h(tag, props, ...kids) {
+  const x = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) k in x && k !== "list" ? x[k] = v : v !== false && v != null && x.setAttribute(k, v);
+  x.append(...kids.flat(9).filter(v => v !== null && v !== undefined && v !== false));
+  return x;
+}
+const btn = (text, onclick, className = "alt", more) => h("button", {type: "button", className, onclick, ...more}, text);
+let timer;
+function toast(text, bad) {
+  const t = $("toast"); t.textContent = text; t.className = bad ? "bad" : "";
+  try { t.hidePopover(); } catch (e) {} try { t.showPopover(); } catch (e) {}
+  clearTimeout(timer); timer = setTimeout(() => { try { t.hidePopover(); } catch (e) {} }, bad ? 6000 : 3500);
+}
+async function api(op, args) {
+  let r, d;
+  if (!/^https:\/\/|^http:\/\/localhost:/.test(API)) throw Error("Sahifani botdagi «Boshqaruv» tugmasidan oching.");
+  try {
+    r = await fetch(API + "/api", {method: "POST", headers: {"Content-Type": "application/json", "X-Init": tg ? tg.initData : ""}, body: JSON.stringify({op, ...args})});
+    d = await r.json();
+  } catch (e) { throw Error("Server javob bermadi. Internetni tekshirib, qayta urining."); }
+  if (d.error) throw Error(d.error);
+  return d.ok;
+}
+// tugma: bosilganda bir marta ishlaydi, javobi pastda chiqadi
+const act = (op, args, then) => async ev => {
+  const b = ev && ev.currentTarget; if (b) b.classList.add("busy");
+  try { const x = await api(op, typeof args === "function" ? args() : args); if (typeof x === "string") toast(x); if (then) await then(x); }
+  catch (e) { toast(e.message, 1); }
+  if (b) b.classList.remove("busy");
+};
+const sure = (text, go) => ev => {
+  const b = ev.currentTarget, run = ok => ok && go({currentTarget: b});
+  if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.2")) tg.showConfirm(text, run); else run(confirm(text));
+};
+
+// ---- pastdan chiqadigan oynalar, ustma-ust
+const stack = [];
+function sheet(title, body, fresh) {
+  const d = h("dialog", {className: "sheet2"}), close = () => d.close();
+  const fill = async () => {
+    try { const x = typeof body === "function" ? await body(fill, close) : body; const y = d.scrollTop;
+      d.replaceChildren(h("div", {className: "hd"}, h("h2", {}, typeof title === "function" ? title() : title), btn("Yopish", close, "link")), ...[x].flat(9).filter(Boolean)); d.scrollTop = y; }
+    catch (e) { toast(e.message, 1); close(); }
+  };
+  d.onclick = e => e.target === d && close();
+  d.onclose = () => { stack.splice(stack.indexOf(d), 1); d.remove(); back(); if (fresh) fresh(); };
+  d.append(h("p", {className: "empty"}, "Ochilmoqda…"));
+  document.body.append(d); d.showModal(); stack.push(d); back(); fill();
+  return {fill, close};
+}
+const back = () => { try { stack.length ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {} };
+const sec = (name, ...kids) => h("section", {className: "sec"}, name && h("h3", {}, name), ...kids);
+const line = (name, ...right) => h("div", {className: "ln"}, h("span", {}, name), ...right);
+const select = (value, opts, on) => { const s = h("select", {onchange: e => on(e.target.value, e)}, opts.map(([v, n]) => h("option", {value: v}, n))); s.value = value; return s; };
+const chips = (opts, cur, on, cls = "chips") => h("div", {className: cls}, opts.map(([v, n]) => btn(n, () => on(v), "", {"aria-pressed": String(v === cur)})));
+const tabs = (opts, cur, on) => h("div", {className: "tabs", role: "tablist"}, opts.map(([v, n]) => btn(n, () => on(v), "", {role: "tab", "aria-selected": String(v === cur)})));
+const color = p => p == null ? "n" : p >= S.home.pass ? "g" : p >= S.home.weak ? "a" : "r", pc = p => p == null ? "–" : p + "%";
+const row = (name, val, cls, l, r, on, warn) => h(on ? "button" : "div", {className: "row", ...(on ? {type: "button", onclick: on} : {})},
+  h("b", {}, name), h("span", {className: "v " + (cls || "")}, val ?? ""), (l || r) && h("small", {className: warn === 1 ? "warn" : ""}, l || ""), (l || r) && h("small", {className: warn === 2 ? "warn" : ""}, r || ""));
+const bars = ts => ts.map(([n, p]) => h("div", {className: "bar1"}, h("span", {}, n), h("i", {className: color(p), style: `--p:${p}%`}), h("b", {className: color(p)}, p + "%")));
+const num = (v, n, c) => h("div", {}, h("b", {className: c || ""}, v), h("span", {}, n));
+function when(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000), n = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), k = Math.round((day(n) - day(d)) / 864e5), t = d.toLocaleTimeString("ru", {hour: "2-digit", minute: "2-digit"});
+  return k === 0 ? "bugun " + t : k === 1 ? "kecha" : k === -1 ? "ertaga " + t : `${String(d.getDate()).padStart(2, 0)}.${String(d.getMonth() + 1).padStart(2, 0)}` + (k < 0 ? " " + t : "");
+}
+const grp = () => S.home.groups.find(x => x.id === S.gid) || S.home.groups[0];
+const lessonOpts = () => S.home.lessons.map(n => [n, `${n}-dars`]);
+
+// ---- 1. O‘quvchilar
+async function students() {
+  const gr = grp();
+  head("O‘quvchilar", gr && btn("Guruh sozlamalari", groupSheet, "link"), S.home.groups.length && tabs([...S.home.groups.map(x => [x.id, x.name]), [0, "＋ Guruh"]], gr.id, v => v ? (S.gid = v, S.flt = 0, S.q = "", draw()) : newGroup()));
+  if (!gr) return [h("p", {className: "empty"}, "Hali guruh yo‘q."), h("div", {className: "pad"}, btn("Guruh ochish", newGroup, "go"))];
+  S.gid = gr.id;
+  const all = await api("students", {gid: gr.id}), box = h("div", {className: "list"}), bar = h("div");
+  const F = [["Hammasi", () => true], ["Botga ulanmagan", s => !s.on], ["Ota-onasi ulanmagan", s => !s.parents], ["1 hafta ishlamagan", s => s.on && s.idle >= 7]];
+  const paint = () => {
+    bar.replaceChildren(chips(F.map(([n, f], i) => [i, `${n} ${all.filter(f).length}`]), S.flt, v => { S.flt = v; paint(); }));
+    const rows = all.filter(F[S.flt][1]).filter(s => s.name.toLowerCase().includes(S.q.toLowerCase()));
+    box.replaceChildren(...rows.length ? rows.map(s => {
+      const x = row(s.name, pc(s.avg), color(s.avg), s.on ? s.now.map(([l, t]) => (l ? `${l}-daraja ` : "") + t).join(", ") || "hamma darsdan o‘tgan" : "botga ulanmagan", when(s.last), () => studentSheet(s.id), s.on ? s.idle >= 7 && 2 : 1);
+      if (s.on && !s.parents) x.append(h("small", {className: "warn"}, "ota-onasi ulanmagan"));
+      return x;
+    }) : [h("p", {className: "empty"}, all.length ? "Bunday o‘quvchi yo‘q." : "Guruhda hali o‘quvchi yo‘q. Guruh sozlamalaridagi havolani o‘quvchilarga bering.")]);
+  };
+  paint();
+  return [all.length > 7 && h("div", {className: "pad"}, h("input", {type: "search", placeholder: "Ism bo‘yicha qidirish", "aria-label": "Ism bo‘yicha qidirish", value: S.q, oninput: e => { S.q = e.target.value; paint(); }})), bar, box];
+}
+const newGroup = () => ask("Yangi guruh", "Guruh nomi (masalan: 11-A)", "Ochish", async name => { S.gid = await api("group_new", {name}); toast("Guruh ochildi"); await reload(); });
+function ask(title, label, go, done, area, value = "") {
+  const f = h(area ? "textarea" : "input", {placeholder: label, "aria-label": label, value});
+  const s = sheet(title, () => [h("div", {className: "pad"}), f, h("div", {className: "two"}, btn(go, async e => {
+    const b = e.currentTarget; b.classList.add("busy");
+    try { await done(f.value); s.close(); } catch (x) { toast(x.message, 1); } b.classList.remove("busy"); }, "go"))]);
+}
+async function reload() { S.home = await api("home"); await draw(); }
+function share(url, text) {
+  const u = "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(text);
+  try { tg.openTelegramLink(u); } catch (e) { open(u); }
+}
+function groupSheet() {
+  const s = sheet(() => grp().name, () => { const x = grp(); return [
+    sec("O‘quvchilar uchun havola", h("p", {className: "code"}, x.link), h("div", {className: "two"},
+      btn("Nusxa olish", () => navigator.clipboard.writeText(x.link).then(() => toast("Nusxa olindi"), () => toast("Havolani bosib turib nusxa oling", 1))), btn("Yuborish", () => share(x.link, `«${x.name}» guruhi uchun test boti`), "go"))),
+    sec("O‘quvchi qo‘shish", h("p", {className: "sub"}, "Ro‘yxatni oldindan kiritsangiz, hali ulanmaganlar ham ko‘rinib turadi."), btn("Ro‘yxat kiritish", () => ask("Ro‘yxat", "Har qatorda bitta familiya va ism", "Qo‘shish", async names => { toast(await api("roster", {gid: x.id, names})); await reload(); s.fill(); }, true))),
+    x.n ? sec("Ota-onalar", h("p", {className: "sub"}, "Ulanmagan har o‘quvchi uchun alohida havolali xabar botdagi chatga keladi, ularni yo‘naltirasiz."), btn("Havolalarni tayyorlash", act("parent_links", {gid: x.id}))) : null,
+    S.home.lessons.length ? sec("Boshlaydigan dars", line("Endi qo‘shiladigan o‘quvchi", select(x.start, lessonOpts(), v => act("set_start", {gid: x.id, n: +v}, async () => { await reload(); s.fill(); })())),
+      x.n ? btn("Hozirgi hammaga ham qo‘llash", sure(`Guruhdagi hamma ${x.start}-darsdan boshlasinmi? Oldingi darslar ulardan talab qilinmaydi, har biriga yangi testlari boradi.`, act("set_start", {gid: x.id, n: x.start, everyone: true}, reload)), "link") : null) : null,
+    sec("Guruh", line("Nomi", btn("O‘zgartirish", () => ask("Guruh nomi", "Yangi nomi", "Saqlash", async name => { toast(await api("group_name", {gid: x.id, name})); await reload(); s.fill(); }, false, x.name))),
+      !x.n && line("Bo‘sh guruh", btn("O‘chirish", sure(`«${x.name}» o‘chirilsinmi?`, act("group_del", {gid: x.id}, async () => { S.gid = 0; s.close(); await reload(); })), "link del")))];
+  });
+}
+function studentSheet(sid) {
+  let x = {name: "O‘quvchi"}, dirty = 0, more = 0;
+  const s = sheet(() => x.name, async (fill, close) => {
+    x = await api("card", {sid});
+    const again = async () => { dirty = 1; await fill(); };
+    return [h("p", {className: "sub"}, [x.group, x.phone || "telefoni yo‘q", x.on ? "" : "botga ulanmagan"].filter(Boolean).join(", ")),
+      h("div", {className: "nums"}, num(pc(x.avg), "o‘rtacha", color(x.avg)), x.road.map(([l, a, n]) => num(`${a}/${n}`, l ? `${l}-daraja darslari` : "darslar")), num(x.count, "ishlagan testlari")),
+      h("div", {className: "two"}, btn("7 kunlik hisobot", act("send_report", {sid, days: 7})), btn("Umumiy hisobot", act("send_report", {sid, days: 0}), "go")),
+      x.results.length ? sec("Oxirgi natijalar", x.results.slice(0, more ? 60 : 5).map(r => row(r.name, r.hist.map(p => p + "%").join(" → "), r.exam ? "" : r.ok ? "g" : color(Math.min(r.hist.at(-1), S.home.pass - 1)), when(r.at), "", r.body ? null : act("send_report", {sid, tid: r.tid}))),
+        x.results.length > 5 && !more && btn("Hammasi", () => { more = 1; fill(); }, "link"), h("p", {className: "sub"}, "Testni bossangiz, shu test bo‘yicha rasm botdagi chatga keladi.")) : null,
+      x.texts.some(t => t[1]) ? sec("Matnlar", x.texts.map(([w, a, n]) => line(w, h("b", {}, `${a}/${n}`)))) : null,
+      x.topics.length ? sec("Mavzular, zaifidan boshlab", bars(x.topics)) : null,
+      sec("Ota-onasi", x.parents.map(p => line(p.name, btn("Uzish", sure(`${p.name} natijalarni olmay qo‘yadi. Uzilsinmi?`, act("parent_del", {pid: p.id}, again)), "link del"))), line(x.parents.length ? "Yana bir ota-ona" : "Hali ulanmagan", btn("Havola tayyorlash", act("parent_link", {sid})))),
+      sec("Boshqarish",
+        S.home.lessons.length ? line("Boshlaydigan darsi", select(x.start, lessonOpts(), v => act("set_start", {sid, n: +v}, again)())) : null,
+        line("Darajasi", select(x.level, [[0, "Ikkalasi"], [1, "Faqat 1-daraja"], [2, "Faqat 2-daraja"]], v => act("set_level", {sid, level: +v}, again)())),
+        S.home.groups.length > 1 ? line("Guruhi", select(x.gid, S.home.groups.map(q => [q.id, q.name]), (v, e) => { const n = S.home.groups.find(q => q.id === +v).name; e.target.value = x.gid; sure(`${x.name} «${n}» guruhiga o‘tsinmi?`, act("move", {sid, gid: +v}, async () => { S.gid = +v; again(); }))({currentTarget: e.target}); })) : null,
+        x.on ? line("Telegrami", btn("Uzish", sure(`${x.name} Telegramdan uzilsinmi? Natijalari qoladi, qayta ulanishi mumkin.`, act("unlink", {sid}, again)), "link del")) : null,
+        line("", btn("Guruhdan chiqarish", sure(`${x.name} guruhdan chiqarilsinmi? Testlarni ko‘rmay qoladi, natijalari saqlanadi.`, act("remove", {sid}, async t => { dirty = 1; close(); undo(t, sid); })), "link del")))];
+  }, () => dirty && reload());
+}
+const undo = (text, sid) => { const s = sheet("Chiqarildi", () => [h("p", {}, text + "."), h("div", {className: "two"}, btn("Qaytarish", act("restore", {sid}, async () => { s.close(); await reload(); }), "go"))]); };
+
+// ---- 2. Testlar
+const SECS = [["d", "Dars testlari"], ["n", "MS namunasi"], ["e", "Sertifikat"]];
+async function testsTab() {
+  head("Testlar", btn("＋ Yangi test", newTest, "link"), tabs(SECS, S.sec, v => { S.sec = v; S.pick = null; draw(); }));
+  const cached = S.keep; S.keep = null;
+  const all = cached || await api("tests"), same = () => { S.keep = all; draw(); }, ts = all[S.sec], lv = [...new Set(ts.map(t => t.level))].sort((a, b) => (a || 9) - (b || 9)), out = [];
+  if (S.sec === "d") {
+    if (!lv.includes(S.lvl)) S.lvl = lv[0];
+    out.push(h("p", {className: "pad sub"}, `Doim ochiq. ${S.home.pass}% olgan o‘quvchiga keyingi dars o‘zi ochiladi.`));
+    if (lv.length > 1) out.push(chips(lv.map(l => [l, l ? `${l}-daraja` : "Darajasiz"]), S.lvl, v => { S.lvl = v; same(); })); else out.push(h("div", {className: "pad"}));
+    out.push(list(ts.filter(t => t.level === S.lvl).map(t => row(t.title, t.passed ? `${t.passed} kishi o‘tdi` : "", "g", "", "", () => testSheet(t.id)))));
+    if (ts.length) out.push(h("div", {className: "pad"}, btn("O‘quvchilarga testlarini yuborish", sure("Botga ulangan har o‘quvchiga hozirgi testlari va yangi tugmalari yuborilsinmi?", act("send_all")))));
+  } else {
+    const word = t => t.state === "live" ? [t.due ? `${when(t.due)} gacha` : "ochiq", "g"] : t.state === "closed" ? ["yakunlangan", "n"] : ["ochilmagan", "n"];
+    out.push(S.sec === "n" && ts.length > 1 ? chips([[1, S.pick ? "Tanlashni bekor qilish" : "Bir nechtasini ochish"]], S.pick ? 1 : 0, () => { S.pick = S.pick ? null : new Set(); same(); }) : h("div", {className: "pad"}));
+    out.push(list(ts.map(t => S.pick ? h("button", {type: "button", className: "row pick", "aria-pressed": String(S.pick.has(t.id)), onclick: () => { S.pick.has(t.id) ? S.pick.delete(t.id) : S.pick.add(t.id); same(); }}, h("i", {}, "✓"), h("b", {}, t.title), h("span", {className: "v " + word(t)[1]}, word(t)[0]))
+      : row(t.title, ...word(t), t.groups > 1 ? `${t.groups} ta guruhda` : "", "", () => testSheet(t.id)))));
+    if (S.pick && S.pick.size) out.push(h("div", {className: "floatgo"}, btn(`${S.pick.size} ta testni ochish`, () => { const s = sheet(`${S.pick.size} ta test`, () => openForm([...S.pick], [], async () => { S.pick = null; s.close(); await draw(); })); }, "go")));
+  }
+  return [...out, h("div", {className: "pad"}, fileBtn())];
+}
+const list = rows => h("div", {className: "list"}, rows.length ? rows : h("p", {className: "empty"}, "Bu bo‘limda hali test yo‘q."));
+const newTest = () => { location.href = "ustoz.html?" + new URLSearchParams({api: API, v: new URLSearchParams(location.search).get("v") || ""}); };
+function fileBtn() {
+  const f = h("input", {type: "file", accept: ".json,application/json", hidden: true, onchange: async () => {
+    const x = f.files[0]; if (!x) return;
+    b.classList.add("busy"); b.textContent = "Yuklanyapti…";
+    try { let d; try { d = JSON.parse((await x.text()).replace(/^\uFEFF/, "")); } catch (e) { throw Error("Fayl o‘qilmadi. Tayyor .json fayl kerak."); }
+      const r = await api("upload", {items: d}); await reload(); sheet("Fayl yuklandi", r.map(t => h("p", {style: "white-space:pre-line;margin-top:8px"}, t))); }
+    catch (e) { toast(e.message, 1); }
+    b.classList.remove("busy"); b.textContent = "Fayl yuklash (.json)"; f.value = "";
+  }}), b = btn("Fayl yuklash (.json)", () => f.click());
+  return [f, b];
+}
+function openForm(tids, picked, done, exam) {
+  const gs = S.home.groups, on = new Set(picked.length ? picked : gs.length === 1 ? [gs[0].id] : []); let days = 0;
+  const date = h("input", {type: "datetime-local", hidden: true, "aria-label": "Muddat"}), box = h("div");
+  const paint = () => {
+    date.hidden = days !== "x";
+    box.replaceChildren(h("p", {className: "sub"}, "Muddat"), chips([[0, "Bugun 23:59"], [1, "Ertaga"], [2, "Indinga"], ["x", "Boshqa vaqt"], [-1, "Muddatsiz"]], days, v => { days = v; paint(); }, "chips in"), date,
+      ...exam ? [h("p", {className: "sub"}, "Hamma guruhga birdan ochiladi, o‘quvchi bir marta topshiradi.")] : [h("p", {className: "sub"}, "Guruhlar"), h("div", {className: "chips in"}, gs.map(x => btn(x.name, () => { on.has(x.id) ? on.delete(x.id) : on.add(x.id); paint(); }, "", {"aria-pressed": String(on.has(x.id))})))],
+      h("div", {className: "two"}, btn("Ochish", ev => {
+        if (!exam && !on.size) return toast("Guruhni belgilang", 1);
+        if (days === "x" && !date.value) return toast("Vaqtni tanlang", 1);
+        act("open_tests", {tids, gids: exam ? gs.map(x => x.id) : [...on], ...(days === "x" ? {date: date.value} : {days})}, done)(ev);
+      }, "go")), h("p", {className: "sub", style: "margin-top:8px"}, "Ochilishi bilan o‘quvchilarga xabar boradi."));
+  };
+  paint(); return box;
+}
+function testSheet(tid) {
+  let x = {title: "Test"}, dirty = 0, all = 0;
+  sheet(() => x.title, async (fill, close) => {
+    x = await api("one_test", {tid}); const exam = x.sec === "e", again = async () => { dirty = 1; await fill(); };
+    const live = x.groups.some(q => q.open && !q.open.closed);
+    return [h("p", {className: "sub"}, [x.nom, `${x.total} ta savol`, x.always ? "doim ochiq" : `${x.subs} kishi topshirdi`].filter(Boolean).join(", ")),
+      x.always || !S.home.groups.length ? null : sec("Ochish", openForm([tid], x.groups.filter(q => q.open && !q.open.closed).map(q => q.id), again, exam)),
+      x.groups.length ? sec("Natijalar", x.groups.map(q => row(q.name, x.always || q.open ? (exam ? `${q.done}/${q.n}` : `${q.passed}/${q.n} o‘tdi`) : "ochilmagan", x.always || q.open ? "" : "n",
+        q.open ? q.open.closed ? "yakunlangan" : q.open.due ? `${when(q.open.due)} gacha` : "ochiq, muddatsiz" : "", "", x.always || q.open ? () => resultSheet(x, q, again) : null)),
+        exam && live ? btn("Hammasida yakunlash", sure("Test hozir yakunlansinmi? Ballar hisoblanib, natijalar yuboriladi.", act("close_test", {tid}, again)), "link del") : null,
+        exam && x.subs ? h("div", {className: "two"}, btn("Rasch natijalari", act("send_report", {tid, gid: S.gid}))) : null) : null,
+      x.topics.length ? sec("Mavzular", x.topics.slice(0, 40).map(([n, r]) => line(n, h("span", {className: "sub"}, r)))) : null,
+      sec("Kalit", all ? x.keys.map(([lab, , k], i) => line(lab, btn(k, () => ask(`${lab}-savol kaliti`, "To‘g‘ri javob", "Saqlash", async key => { const r = await api("set_key", {tid, i, key}); toast(r.text); await again(); }, false, k)))) : btn("Kalitni ko‘rish va tuzatish", () => { all = 1; fill(); }, "link")),
+      h("div", {className: "two"}, btn("Botda ochib ko‘rish", act("preview", {tid})), btn("O‘chirish", sure(`«${x.title}» va unga yuborilgan ${x.subs} ta javob butunlay o‘chirilsinmi? Buni qaytarib bo‘lmaydi.`, act("delete_test", {tid}, async () => { dirty = 1; close(); })), "alt del"))];
+  }, () => dirty && draw());
+}
+function resultSheet(t, q, again) {
+  const s = sheet(() => `${t.title}, ${q.name}`, async () => {
+    const d = await api("test_group", {tid: t.id, gid: q.id}), live = q.open && !q.open.closed;
+    return [h("div", {className: "two"}, t.nom ? null : btn("Guruh hisoboti", act("send_report", {tid: t.id, gid: q.id}), "go"), t.nom ? null : btn("Hammaga alohida varaqa", act("send_report", {tid: t.id, gid: q.id, everyone: true}))),
+      sec("", d.rows.length ? d.rows.map(r => row(r.name, pc(r.pct), r.pct == null ? "n" : r.ok ? "g" : color(Math.min(r.pct, S.home.pass - 1)), r.pct == null ? r.locked ? "navbati kelmagan" : "topshirmagan" : r.tries > 1 ? `${r.tries} urinish` : "", "", () => studentSheet(r.sid))) : h("p", {className: "empty"}, "Guruhda o‘quvchi yo‘q.")),
+      q.open && t.sec !== "e" ? h("div", {className: "two"}, live ? btn("Hozir yakunlash", sure("Test shu guruhda hozir yakunlansinmi? O‘quvchilarga natijasi boradi.", act("close_test", {tid: t.id, gid: q.id}, async () => { s.close(); await again(); }))) : null,
+        btn("Guruhdan qaytarib olish", sure("Test shu guruhdan olib tashlansinmi? Yuborilgan natijalar qoladi.", act("cancel_test", {tid: t.id, gid: q.id}, async () => { s.close(); await again(); })), "alt del")) : null];
+  });
+}
+
+// ---- 3. Matnlar
+async function textsTab() {
+  const {m} = await api("tests"); if (!m[S.kind]) S.kind = 0;
+  head("Matnlar", null, m.length > 1 && tabs(m.map((k, i) => [i, k.name]), S.kind, v => { S.kind = v; draw(); }));
+  return [h("p", {className: "pad sub"}, "Doim ochiq. 5 ta savoldan 4 tasini topgan o‘quvchiga keyingisi o‘zi ochiladi."), h("div", {className: "pad"}, fileBtn()), h("div", {className: "pad"}),
+    m.length ? list(m[S.kind].items.map(t => row(t.title, t.passed ? `${t.passed} kishi o‘tdi` : "", "g", "", "", () => testSheet(t.id)))) : h("p", {className: "empty"}, "Hali matn yo‘q. Matnlar faylini yuklang.")];
+}
+
+// ---- 4. Hisobot
+async function reportTab() {
+  const gr = grp(); if (!gr) { head("Hisobot"); return h("p", {className: "empty"}, "Hali guruh yo‘q."); }
+  S.gid = gr.id;
+  head("Hisobot", null, S.home.groups.length > 1 && tabs(S.home.groups.map(x => [x.id, x.name]), gr.id, v => { S.gid = v; draw(); }));
+  const d = await api("stats", {gid: gr.id, days: S.days}), a = {gid: gr.id, days: S.days};
+  return [chips([[7, "7 kun"], [30, "30 kun"], [0, "Hammasi"]], S.days, v => { S.days = v; draw(); }),
+    h("div", {className: "list pad"}, h("p", {className: "sub"}, d.period), h("div", {className: "nums"}, num(pc(d.avg), "guruh o‘rtachasi", color(d.avg)), num(d.rows.length, "o‘quvchi"), num(d.rows.filter(r => r.avg == null).length, "hali ishlamagan"))),
+    h("div", {className: "list"}, d.rows.map(r => row(r.name, pc(r.avg), color(r.avg), `topshirdi ${r.count}`, r.lessons && `darslar ${r.lessons}`, () => studentSheet(r.sid)))),
+    d.topics.length ? h("div", {className: "list pad"}, sec("Guruh mavzulari, zaifidan boshlab", bars(d.topics))) : null,
+    h("div", {className: "list pad"}, sec("Botdagi chatga rasm qilib yuborish", h("div", {className: "two"}, btn("Guruh statistikasi", act("send_report", a), "go"), btn("Har o‘quvchining varaqasi", sure(`${d.rows.length} ta rasm botdagi chatga yuborilsinmi?`, act("send_report", {...a, everyone: true})))),
+      d.tests.length ? line("Bitta test", select("", [["", "Testni tanlang"], ...d.tests], (v, e) => { if (v) act("send_report", {gid: gr.id, tid: +v})(); e.target.value = ""; })) : null))];
+}
+
+// ---- umumiy
+const TABS = [["st", "O‘quvchilar", students], ["te", "Testlar", testsTab], ["ma", "Matnlar", textsTab], ["re", "Hisobot", reportTab]];
+const head = (title, right, below) => $("head").replaceChildren(h("div", {className: "line"}, h("h1", {}, title), right || ""), below || h("div", {style: "height:10px"}));
+let turn = 0;
+async function draw() {
+  const me = ++turn, tab = S.tab, y = scrollY;
+  $("nav").replaceChildren(...TABS.map(([k, n]) => btn(n, () => { S.tab = k; S.pick = null; scrollTo(0, 0); draw(); }, "", k === S.tab ? {"aria-current": "page"} : {})));
+  try { const x = await TABS.find(t => t[0] === tab)[2](); if (me === turn) { $("main").replaceChildren(...[x].flat(9).filter(Boolean)); scrollTo(0, y); } }
+  catch (e) { if (me === turn) $("main").replaceChildren(h("p", {className: "empty"}, e.message), h("div", {className: "pad"}, btn("Qayta urinish", () => S.home ? draw() : begin()))); }
+}
+async function begin() {
+  try { S.home = await api("home"); S.gid = (S.home.groups[0] || {}).id || 0; await draw(); }
+  catch (e) { $("main").replaceChildren(h("p", {className: "empty"}, e.message), h("div", {className: "pad"}, btn("Qayta urinish", begin))); }
+}
+addEventListener("pageshow", e => e.persisted && begin());       // «Yangi test»dan qaytganda
+if (tg) { try { tg.ready(); tg.expand(); tg.disableVerticalSwipes(); tg.BackButton.onClick(() => stack.length && stack.at(-1).close()); } catch (e) {} }
+begin();
+</script>
+</body>
+</html>

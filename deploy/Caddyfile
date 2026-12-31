@@ -1,0 +1,23 @@
+# deploy/panel.sh ishlatadi: https://SERVER_IP → bot (sertifikat: Let's Encrypt, IP manzil uchun, 6 kunlik, o‘zi yangilanadi)
+{
+	default_sni {$PANEL_IP}
+	auto_https disable_redirects
+	admin off
+}
+https://{$PANEL_IP} {
+	tls {
+		issuer acme {
+			profile shortlived
+			disable_http_challenge
+		}
+	}
+	handle /ping {
+		respond ok
+	}
+	handle /api {
+		reverse_proxy bot:8080
+	}
+	handle {
+		respond 404
+	}
+}
