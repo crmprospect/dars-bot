@@ -86,24 +86,29 @@ def questions(t, b) -> str:
         f"\n<b>{i}.</b> {rich(q)}\n" + "\n".join(f"{l}) {rich(o)}" for l, o in zip("ABCD", os)) for i, (q, os) in enumerate(b["savollar"], 1))
 
 
-def grid(app, uid, t):
-    got = draft(app, uid, t)
+def grid(app, uid, t, test=False):
+    """test: ustoz «👁 Matnni ko‘rish»dan ochgan, natija saqlanmaydi."""
+    got, p = draft(app, uid, t, test), ":s" if test else ""
     n = sum(bool(x) for x in got)
-    return ikb(*[[(f"✅ {i}{l}" if a == l else f"{i}{l}", f"qa:{t['id']}:{i}:{l}") for l in "ABCD"] for i, a in enumerate(got, 1)],
-               [(f"📨 Yuborish ({n}/{len(got)})", f"qs:{t['id']}")])
+    return ikb(*[[(f"✅ {i}{l}" if a == l else f"{i}{l}", f"qa:{t['id']}:{i}:{l}{p}") for l in "ABCD"] for i, a in enumerate(got, 1)],
+               [(f"📨 Yuborish ({n}/{len(got)})", f"qs:{t['id']}{p}")])
 
 
-def draft(app, uid, t) -> list[str]:
-    a = json.loads(app.db.get(f"q:{uid}:{t['id']}") or "[]")
+def key(uid, t, test):
+    return f"q:{'s' if test else ''}{uid}:{t['id']}"
+
+
+def draft(app, uid, t, test=False) -> list[str]:
+    a = json.loads(app.db.get(key(uid, t, test)) or "[]")
     return a if len(a) == len(t["types"]) else [""] * len(t["types"])
 
 
-async def show_text(app, chat_id, t, buttons=True):
+async def show_text(app, chat_id, t, buttons=True, test=False):
     b = app.db.body(t["id"])
     for p in reading(t, b):
         await app.send(chat_id, p)
     await app.send(chat_id, questions(t, b) + ("\n\nJavobingizni pastdagi tugmalardan belgilang, keyin «📨 Yuborish»ni bosing." if buttons else ""),
-                   reply_markup=grid(app, chat_id, t) if buttons else None)
+                   reply_markup=grid(app, chat_id, t, test) if buttons else None)
 
 
 def current(app, uid, tid=None, title=None):
@@ -135,56 +140,66 @@ async def markup(c, kb):
         pass
 
 
-def allowed(app, uid, tid):
-    """(test, agenda qatori); ustoz sinab ko‘rayotgan bo‘lsa qator None; ruxsat bo‘lmasa (None, None)."""
+def allowed(app, uid, tid, test):
+    """(test, agenda qatori, rad sababi). Ustoz sinab ko‘rayotganda qator None bo‘ladi, o‘zi o‘quvchi sifatida yozilgan bo‘lsa ham."""
     t = app.db.test(tid)
+    if not t or not t["body"]:
+        return None, None, "Bu matn o‘chirilgan."
     st, o = current(app, uid, tid)
-    if not t or not t["body"] or not o and (st or uid not in app.cfg.admins):
-        return None, None
-    return t, o
+    if uid in app.cfg.admins and (test or not o):
+        return t, None, ""
+    if o:
+        return t, o, ""
+    if not st:
+        return None, None, "Avval ro‘yxatdan o‘ting: /start ni bosing."
+    if app.db.passed(t, st["id"]):
+        return None, None, "Siz bu matndan o‘tgansiz. Keyingisini pastdagi 📖 tugmadan oching."
+    now = app.db.locked(t, st)
+    return None, None, f"Avval «{now['title']}»ni ishlang." if now else "Bu matn sizga ochiq emas."
 
 
 @r.callback_query(F.data.startswith("qa:"))
 async def pick(c: CallbackQuery, app: App):
-    _, tid, i, l = c.data.split(":")
+    _, tid, i, l, *s = c.data.split(":")
     uid = c.from_user.id
-    t, _ = allowed(app, uid, int(tid))
-    if not t:
-        await c.answer("Bu matn siz uchun tugagan.")
-        return await markup(c, None)
-    a = draft(app, uid, t)
+    t, o, why = allowed(app, uid, int(tid), bool(s))
+    if not t:       # tugmalar joyida qoladi, sababi aytiladi
+        return await c.answer(why, show_alert=True)
+    test = not o
+    a = draft(app, uid, t, test)
     if not 1 <= int(i) <= len(a) or l not in "ABCD":
         return await c.answer()
     same = a[int(i) - 1] == l
     a[int(i) - 1] = l
-    app.db.put(f"q:{uid}:{t['id']}", json.dumps(a))
+    app.db.put(key(uid, t, test), json.dumps(a))
     await c.answer(f"{i}-savol: {l}")
     if not same:
-        await markup(c, grid(app, uid, t))
+        await markup(c, grid(app, uid, t, test))
 
 
 @r.callback_query(F.data.startswith("qs:"))
 async def submit(c: CallbackQuery, app: App):
     uid, now = c.from_user.id, time.time()
-    t, o = allowed(app, uid, int(c.data[3:]))
+    _, tid, *s = c.data.split(":")
+    t, o, why = allowed(app, uid, int(tid), bool(s))
     if not t:
-        await c.answer("Bu matn siz uchun tugagan.")
-        return await markup(c, None)
-    a = draft(app, uid, t)
+        return await c.answer(why, show_alert=True)
+    a = draft(app, uid, t, not o)
     if not all(a):
         return await c.answer("Belgilanmagan savol: " + ", ".join(str(i) for i, x in enumerate(a, 1) if not x), show_alert=True)
     marks = g.marks(t, a)
     n, wrong = sum(marks), g.join(i for i, ok in enumerate(marks, 1) if not ok)
     if not o:       # ustoz sinovi
         await c.answer()
-        app.db.drop(f"q:{uid}:{t['id']}")
+        app.db.drop(key(uid, t, True))
+        await markup(c, grid(app, uid, t, True))
         return await c.message.answer(f"👁 <b>{e(t['title'])}</b>: sinov, natija saqlanmadi. To‘g‘ri: {n}/{len(a)}"
                                       + (f"\nXato savollar: {wrong}" if wrong else ""))
     if now < o["again"]:
         return await c.answer(f"Qayta javob berish soat {app.hour(o['again'])} dan keyin ochiladi.", show_alert=True)
     st = app.db.by_tg(uid)
     app.db.add_sub(t, st["id"], a, now)
-    app.db.drop(f"q:{uid}:{t['id']}")
+    app.db.drop(key(uid, t, False))
     await c.answer()
     await markup(c, None)
     head = f"<b>{e(t['title'])}</b>: {n}/{len(a)} to‘g‘ri"

@@ -723,7 +723,7 @@ async def c_preview(c: CallbackQuery, app: App):
     await c.answer()
     t = app.db.test(ints(c)[0])
     if t and t["body"]:
-        return await matn.show_text(app, c.from_user.id, t)
+        return await matn.show_text(app, c.from_user.id, t, test=True)
     if t:
         await c.message.answer("Titulni pastdagi ✍️ tugmadan oching. Sinov javobi saqlanmaydi.",
                                reply_markup=app.menu(c.from_user.id, ints(c)[0]))

@@ -381,7 +381,7 @@ def test_reading_texts(tmp_path, monkeypatch):
         assert "Savol 5?" in text(out) and "Lug‘at" in text(out) and [len(r) for r in inline(out)] == [4] * 5 + [1]
         assert "Belgilanmagan savol: 1, 2" in str(await env.tap(10, f"qs:{i1}")) and not env.db.sub(i1, 1)
         # navbati kelmagan matn tugmasi va savoli ishlamaydi
-        assert "Savol" not in text(await env.say(10, "📖 2-ilmiy matn")) and "tugagan" in str(await env.tap(10, f"qa:{i2}:1:A"))
+        assert "Savol" not in text(await env.say(10, "📖 2-ilmiy matn")) and "Avval «1-ilmiy matn»" in str(await env.tap(10, f"qa:{i2}:1:A"))
         # 3/5: o‘tmadi, bir soat kutadi, kalit va xato raqami aytilmaydi
         for i, l in enumerate("ABCBB", 1):
             out = await env.tap(10, f"qa:{i1}:{i}:{l}")
@@ -397,7 +397,7 @@ def test_reading_texts(tmp_path, monkeypatch):
         env.db.x("UPDATE attempts SET at=at-3700")
         out = await env.tap(10, f"qs:{i1}")
         assert "4/5 to‘g‘ri" in text(out) and "Xato savollar: 5" in text(out) and plain(out, 10)[1:3] == ["📖 1-badiiy matn", "📖 2-ilmiy matn"]
-        assert "tugagan" in str(await env.tap(10, f"qs:{i1}")) and env.db.history(i1, 1) == [60, 80]
+        assert "o‘tgansiz" in str(await env.tap(10, f"qs:{i1}")) and env.db.history(i1, 1) == [60, 80]
         # ikkinchi tur va boshqa o‘quvchi alohida; dars testi ham o‘z navbatida
         for i, l in enumerate("ABCDA", 1):
             await env.tap(10, f"qa:{b1}:{i}:{l}")
@@ -410,10 +410,18 @@ def test_reading_texts(tmp_path, monkeypatch):
         assert "Ilmiy matnlar (3)" in str(out) and "1-ilmiy matn: 1 kishi" in str(await env.tap(ADMIN, "sl:m:0"))
         assert "Aliyev Vali: ilmiy matn 1/3, badiiy matn 1/3" in text(await env.tap(ADMIN, "tm:1"))
         assert "80% dan o‘tdi: 1" in text(await env.tap(ADMIN, f"o:{i1}:1"))
-        assert "Savol 1?" in text(await env.tap(ADMIN, f"pv:{i2}"))
-        for i in range(1, 6):
-            await env.tap(ADMIN, f"qa:{i2}:{i}:A")
-        assert "saqlanmadi. To‘g‘ri: 2/5" in text(await env.tap(ADMIN, f"qs:{i2}")) and not env.db.one("SELECT 1 FROM subs WHERE test_id=?", i2)
+        # ustoz o‘zi o‘quvchi sifatida yozilgan bo‘lsa ham, navbatidagi va boshqa matnni bemalol sinaydi
+        for me in (0, env.db.add_student(1, "Ustoz Sinov", ADMIN, phone="+1")):
+            for tid in (i2, i1):
+                out = await env.tap(ADMIN, f"pv:{tid}")
+                assert "Savol 1?" in text(out)
+                for i, row in enumerate(inline(out)[:5], 1):
+                    out = await env.tap(ADMIN, row[0].callback_data)
+                    assert inline(out)[i - 1][0].text == f"✅ {i}A" and f"({i}/5)" in inline(out)[-1][0].text
+                assert "saqlanmadi. To‘g‘ri: 2/5" in text(await env.tap(ADMIN, inline(out)[-1][0].callback_data))
+            assert not env.db.one("SELECT 1 FROM subs WHERE test_id=? OR student_id=?", i2, me)
+        env.db.remove(me)
+        assert "ochiq" not in str(await env.tap(10, f"qa:{b1}:1:A:s")) and not env.db.get(f"q:s10:{b1}")      # o‘quvchi sinov yo‘lidan kira olmaydi
         assert "Doim ochiq" in text(await env.tap(ADMIN, f"d:{i2}:1:1")) and not env.db.all("SELECT 1 FROM opens")
         # hisobot: har turi bitta qator, mavzular foizi hisobga kiradi
         s = progress.student(env.db, env.db.by_tg(10), 30, env.app.cfg.tz)
