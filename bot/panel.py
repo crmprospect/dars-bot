@@ -162,7 +162,7 @@ def lessons(app):
 # ---------------- guruh va o‘quvchilar
 @op
 async def home(app, uid):
-    return {"groups": [{"id": x["id"], "name": x["name"], "start": x["start"], "n": len(st := app.db.students(x["id"])),
+    return {"groups": [{"id": x["id"], "name": x["name"], "start": app.db.newcomer(x["id"]), "pace": app.db.pace(x["id"]) or 0, "n": len(st := app.db.students(x["id"])),
                         "on": sum(bool(s["tg_id"]) for s in st), "link": app.link(x)} for x in app.db.groups()],
             "lessons": lessons(app), "pass": g.PASS, "weak": g.WEAK}
 
@@ -206,14 +206,14 @@ async def set_start(app, uid, n, sid=0, gid=0, everyone=False):
         raise Bad("Bunday dars yo‘q.")
     if sid:
         s = student(app, sid)
-        app.db.x("UPDATE students SET start=? WHERE id=?", n, s["id"])
+        app.db.x("UPDATE students SET start=?, own=1 WHERE id=?", n, s["id"])
         if s["start"] != n:
             app.spawn(app.send_agendas(None, [app.db.student(s["id"])]))
         return f"{n}-darsdan boshlaydi"
     group(app, gid)
     app.db.x("UPDATE groups SET start=? WHERE id=?", n, gid)
     if everyone:
-        app.db.x("UPDATE students SET start=? WHERE group_id=? AND active=1", n, gid)
+        app.db.x("UPDATE students SET start=?, own=0 WHERE group_id=? AND active=1", n, gid)
         app.spawn(app.send_agendas(uid, [s for s in app.db.students(gid) if s["tg_id"]]))
         return f"Hamma {n}-darsdan boshlaydi"
     return f"Yangi o‘quvchi {n}-darsdan boshlaydi"

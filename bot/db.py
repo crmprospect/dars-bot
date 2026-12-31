@@ -2,9 +2,13 @@
 import json
 import secrets
 import sqlite3
+import statistics
 import time
 
 from . import grading as g
+
+WARMUP = 7 * 86400          # guruhning birinchi haftasida qo‘shilganlar darsni boshidan boshlaydi
+IDLE = 30 * 86400           # shuncha vaqt ishlamagan o‘quvchi guruh qaysi darsda ekanini belgilamaydi
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups(
@@ -16,7 +20,8 @@ CREATE TABLE IF NOT EXISTS students(
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
   level INTEGER NOT NULL DEFAULT 0,
   phone TEXT, joined REAL NOT NULL DEFAULT 0, was_tg INTEGER,
-  start INTEGER NOT NULL DEFAULT 1);   -- level 0: ikkala daraja; 1, 2: ustoz belgilagan. start: undan oldingi darslar talab qilinmaydi
+  start INTEGER NOT NULL DEFAULT 1, own INTEGER NOT NULL DEFAULT 0);
+  -- level 0: ikkala daraja; 1, 2: ustoz belgilagan. start: undan oldingi darslar talab qilinmaydi; own: uni ustoz o‘zi tanlagan
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
@@ -62,7 +67,7 @@ class DB:
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
                                  ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"), ("tests", "body", "TEXT"),
-                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1")):
+                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "own", "INTEGER NOT NULL DEFAULT 0")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
@@ -119,7 +124,7 @@ class DB:
 
     def move(self, sid, gid):
         """Boshqa guruhga o‘tkazadi: eski guruh testlari ko‘rinmaydi, yangisining tugagan testlari qarz bo‘lmaydi."""
-        self.x("UPDATE students SET group_id=?, joined=? WHERE id=?", gid, time.time(), sid)
+        self.x("UPDATE students SET group_id=?, joined=?, start=? WHERE id=?", gid, time.time(), self.start_in(gid, self.student(sid)), sid)
 
     def hide_group(self, gid):
         self.x("DELETE FROM opens WHERE group_id=?", gid)
@@ -137,7 +142,41 @@ class DB:
 
     def add_student(self, gid, name, tg=None, level=0, phone=None):
         return self.x("INSERT INTO students(group_id,name,tg_id,level,phone,joined,start) VALUES(?,?,?,?,?,?,?)",
-                      gid, name, tg, level, phone, time.time(), self.group(gid)["start"]).lastrowid
+                      gid, name, tg, level, phone, time.time(), self.newcomer(gid)).lastrowid
+
+    # ---- yangi o‘quvchi qaysi darsdan boshlaydi: ustoz tanlamaydi, guruh hozir turgan darsdan
+    def pace(self, gid, now=None):
+        """Guruh hozir turgan dars: faol o‘quvchilar navbatining o‘rtasi. Guruh dars testlarini boshlaganiga bir hafta
+        bo‘lmagan bo‘lsa None: birinchi bo‘lib ulangan chaqqon o‘quvchi qolganlarga dars o‘tkazib yubormasin."""
+        now, nos = now or time.time(), {t["id"]: n for t in self.lessons() if (n := g.lesson_no(t["title"])) is not None}
+        rows = [r for r in self.all("SELECT a.student_id AS s, a.test_id AS t, a.at FROM attempts a JOIN students s ON s.id=a.student_id "
+                                    "WHERE s.group_id=? AND s.active=1 AND a.at>=s.joined ORDER BY a.at", gid) if r["t"] in nos]
+        if not rows or now - rows[0]["at"] < WARMUP:
+            return None
+        last, ts = {r["s"]: r["at"] for r in rows}, [t for t in self.lessons() if t["id"] in nos]
+        here = [s for s in self.students(gid) if s["tg_id"] or s["id"] in last]
+        busy = [s for s in here if max(last.get(s["id"], 0), s["joined"]) > now - IDLE] or [s for s in here if s["id"] in last]
+        at = []
+        for s in busy:
+            mine, lines = [t for t in ts if not t["level"] or s["level"] in (0, t["level"])], {}
+            for t in mine:          # har darajaning navbati: birinchi o‘tilmagan dars, hammasi o‘tilgan bo‘lsa oxirgisi
+                if t["level"] not in lines or lines[t["level"]][1]:
+                    lines[t["level"]] = (nos[t["id"]], self.before(t, s) or self.passed(t, s["id"]))
+            if lines:
+                at.append(max(n for n, _ in lines.values()))
+        return statistics.median_low(at) if at else None
+
+    def newcomer(self, gid) -> int:
+        """Guruhga hozir qo‘shilgan o‘quvchi boshlaydigan dars: ustoz belgilagan dars yoki guruh undan o‘tib ketgan bo‘lsa, guruh turgan dars."""
+        return max(self.group(gid)["start"], self.pace(gid) or 1)
+
+    def start_in(self, gid, st) -> int:
+        """Bor o‘quvchi guruhga qo‘shilganda boshlaydigan darsi: guruh turgan dars, lekin orqaga qaytmaydi."""
+        return max(st["start"], self.newcomer(gid))
+
+    def fresh(self, sid) -> bool:
+        """Yaqinda dars testi ishlamagan (yangi yoki uzoq tanaffusdan keyin qaytgan) o‘quvchi."""
+        return not self.one("SELECT 1 FROM attempts WHERE student_id=? AND at>?", sid, time.time() - 14 * 86400)
 
     def remove(self, sid):
         """Guruhdan chiqaradi. Natijalari saqlanadi, qaytsa tiklanadi."""

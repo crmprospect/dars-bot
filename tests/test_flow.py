@@ -358,6 +358,86 @@ def reading_test(n, kind="ilmiy", keys="ABCDA", **kw):
                      "savollar": [[f"Savol {i}?", ["bir", "ikki", "uch", "to‘rt"]] for i in range(1, 6)]}, **kw}
 
 
+def test_new_student_starts_where_group_is(tmp_path):
+    """Ustoz hech narsa tanlamaydi: guruhga keyin qo‘shilgan o‘quvchi guruh turgan darsdan boshlaydi."""
+    async def go():
+        env = Env(tmp_path)
+        code = await setup(env, "11-A", "11-B")
+        db = env.db
+        env.s.file = json.dumps([{**TEST, "title": f"{n}-dars testi", "level": lv} for n in range(1, 13) for lv in (1, 2)]).encode()
+        await env.feed(Update(update_id=env.n, message=env.msg(ADMIN).model_copy(update={"document": Document(file_id="f", file_unique_id="f", file_name="t.json")})))
+        ids = {(g.lesson_no(t["title"]), t["level"]): t for t in db.tests()}
+        day = 86400
+
+        def solve(sid, upto, ago, lo=1):
+            for n in range(lo, upto + 1):
+                db.add_sub(ids[n, 1], sid, ["A", "B", "F", "Mehrob"], time.time() - ago * day)
+
+        async def join(uid, name, c=code):
+            await env.say(uid, f"/start {c}")
+            await env.phone(uid)
+            return await env.say(uid, name)
+        db.x("UPDATE students SET joined=?", time.time() - 40 * day)
+        assert db.pace(1) is None and db.newcomer(1) == 1
+        # birinchi hafta: chaqqon o‘quvchi 5 ta dars ishlab qo‘ysa ham, sinfdoshi 1-darsdan boshlaydi
+        solve(1, 5, 2)
+        out = await join(12, "Olimov Olim")
+        assert db.by_tg(12)["start"] == 1 and "✍️ 1-dars, 1-daraja" in buttons(out, 12)
+        db.x("UPDATE attempts SET at=at-?", 20 * day)
+        solve(2, 8, 3)
+        solve(db.by_tg(12)["id"], 7, 1)
+        solve(1, 8, 1, lo=6)
+        assert db.pace(1) == 9 and db.newcomer(2) == 1        # navbatlar 9, 9, 8
+        out = await join(13, "Yangi O‘quvchi")
+        s = db.by_tg(13)
+        assert s["start"] == 9 and buttons(out, 13) == ["✍️ 9-dars, 1-daraja", "✍️ 9-dars, 2-daraja"]
+        # oldin ro‘yxatga kiritilgan, endi ulangan o‘quvchi ham; ustoz o‘zi tanlagani o‘zgarmaydi
+        assert db.student(3)["start"] == 1
+        await join(14, "Sobirov Anvar")
+        assert db.by_tg(14)["id"] == 3 and db.student(3)["start"] == 9
+        await env.tap(ADMIN, "ga:1")
+        await env.say(ADMIN, "Tanlangan Bola\nTashlab Ketgan")
+        a, b = (next(x for x in db.students(1) if x["name"] == n) for n in ("Tanlangan Bola", "Tashlab Ketgan"))
+        assert a["start"] == 9
+        await env.tap(ADMIN, f"st:{a['id']}:4")
+        await join(15, "Tanlangan Bola")
+        assert db.student(a["id"])["start"] == 4
+        # uzoq vaqt ishlamaganlar guruhni orqaga tortmaydi
+        await join(16, "Tashlab Ketgan")
+        db.x("UPDATE students SET start=1, joined=? WHERE id IN (3,?,?,?)", time.time() - 40 * day, a["id"], b["id"], s["id"])
+        assert db.pace(1) == 9
+        # guruh sahifasida ko‘rinadi; orqadagi dars taklif qilinmaydi, keyinroqdagisini tanlasa bo‘ladi
+        assert "Yangi o‘quvchi 9-darsdan boshlaydi" in str(await env.tap(ADMIN, "g:1"))
+        out = await env.tap(ADMIN, "gf:1")
+        assert "Tanlash shart emas" in text(out) and "gt:1:9" in str(out) and "gt:1:8" not in str(out)
+        await env.tap(ADMIN, "gt:1:11")
+        assert db.newcomer(1) == 11
+        db.x("UPDATE groups SET start=1")
+        # boshqa guruhdan o‘tgan o‘quvchi ham shu guruh darsidan; qaytib orqaga ketmaydi, natijalari qoladi
+        await join(17, "Bobur Qodir", db.group(2)["code"])
+        m = db.by_tg(17)
+        solve(m["id"], 3, 0)
+        assert m["start"] == 1
+        await env.tap(ADMIN, f"sg:{m['id']}:1")
+        assert db.student(m["id"])["start"] == 9 and db.passed(ids[3, 1], m["id"])
+        await env.tap(ADMIN, f"sg:{m['id']}:2")
+        assert db.student(m["id"])["start"] == 9
+        # hammasi hamma darsni tugatgan bo‘lsa, oxirgi dars
+        for x in db.students(1):
+            solve(x["id"], 12, 0)
+        assert db.pace(1) == 12
+        # yaqinda chiqarilib qaytgan o‘quvchining navbati o‘zgarmaydi, uzoq yurgani guruhga yetkaziladi
+        db.remove(2)
+        db.x("UPDATE students SET start=1 WHERE id=2")
+        await join(11, "Karimova Malika")
+        assert db.student(2)["start"] == 1
+        db.remove(2)
+        db.x("UPDATE attempts SET at=at-? WHERE student_id=2", 60 * day)
+        await join(11, "Karimova Malika")
+        assert db.student(2)["start"] == 12
+    run(go())
+
+
 def test_reading_texts(tmp_path, monkeypatch):
     """Matnlar: doim ochiq, har turi o‘z navbatida; 5 tadan 4 ta to‘g‘ri bo‘lsa, keyingisi chiqadi."""
     monkeypatch.setattr(g, "RETRY_WAIT", 3600)

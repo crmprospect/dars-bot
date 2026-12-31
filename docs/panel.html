@@ -87,7 +87,7 @@ function when(ts) {
   return k === 0 ? "bugun " + t : k === 1 ? "kecha" : k === -1 ? "ertaga " + t : `${String(d.getDate()).padStart(2, 0)}.${String(d.getMonth() + 1).padStart(2, 0)}` + (k < 0 ? " " + t : "");
 }
 const grp = () => S.home.groups.find(x => x.id === S.gid) || S.home.groups[0];
-const lessonOpts = () => S.home.lessons.map(n => [n, `${n}-dars`]);
+const lessonOpts = (low = 0) => S.home.lessons.filter(n => n >= low).map(n => [n, `${n}-dars`]);
 
 // ---- 1. O‘quvchilar
 async function students() {
@@ -127,7 +127,7 @@ function groupSheet() {
       btn("Nusxa olish", () => navigator.clipboard.writeText(x.link).then(() => toast("Nusxa olindi"), () => toast("Havolani bosib turib nusxa oling", 1))), btn("Yuborish", () => share(x.link, `«${x.name}» guruhi uchun test boti`), "go"))),
     sec("O‘quvchi qo‘shish", h("p", {className: "sub"}, "Ro‘yxatni oldindan kiritsangiz, hali ulanmaganlar ham ko‘rinib turadi."), btn("Ro‘yxat kiritish", () => ask("Ro‘yxat", "Har qatorda bitta familiya va ism", "Qo‘shish", async names => { toast(await api("roster", {gid: x.id, names})); await reload(); s.fill(); }, true))),
     x.n ? sec("Ota-onalar", h("p", {className: "sub"}, "Ulanmagan har o‘quvchi uchun alohida havolali xabar botdagi chatga keladi, ularni yo‘naltirasiz."), btn("Havolalarni tayyorlash", act("parent_links", {gid: x.id}))) : null,
-    S.home.lessons.length ? sec("Boshlaydigan dars", line("Endi qo‘shiladigan o‘quvchi", select(x.start, lessonOpts(), v => act("set_start", {gid: x.id, n: +v}, async () => { await reload(); s.fill(); })())),
+    S.home.lessons.length ? sec("Boshlaydigan dars", h("p", {className: "sub"}, "Yangi o‘quvchi guruh turgan darsdan o‘zi boshlaydi, tanlash shart emas."), line("Endi qo‘shiladigan o‘quvchi", select(x.start, lessonOpts(x.pace), v => act("set_start", {gid: x.id, n: +v}, async () => { await reload(); s.fill(); })())),
       x.n ? btn("Hozirgi hammaga ham qo‘llash", sure(`Guruhdagi hamma ${x.start}-darsdan boshlasinmi? Oldingi darslar ulardan talab qilinmaydi, har biriga yangi testlari boradi.`, act("set_start", {gid: x.id, n: x.start, everyone: true}, reload)), "link") : null) : null,
     sec("Guruh", line("Nomi", btn("O‘zgartirish", () => ask("Guruh nomi", "Yangi nomi", "Saqlash", async name => { toast(await api("group_name", {gid: x.id, name})); await reload(); s.fill(); }, false, x.name))),
       !x.n && line("Bo‘sh guruh", btn("O‘chirish", sure(`«${x.name}» o‘chirilsinmi?`, act("group_del", {gid: x.id}, async () => { S.gid = 0; s.close(); await reload(); })), "link del")))];

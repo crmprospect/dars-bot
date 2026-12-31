@@ -63,7 +63,7 @@ def group_view(app, gid):
                      [("📝 Shu guruh testlari va natijalari", f"tg:{gid}")],
                      [("👨‍👩‍👧 Ota-onalarni ulash", f"otg:{gid}")] if st else [],
                      [("🎚 Darajalar", f"lv:{gid}"), ("✏️ Guruh nomi", f"gn:{gid}")],
-                     [(f"🚩 Yangi o‘quvchi {grp['start']}-darsdan boshlaydi", f"gf:{gid}")] if app.db.lessons() else [],
+                     [(f"🚩 Yangi o‘quvchi {app.db.newcomer(gid)}-darsdan boshlaydi", f"gf:{gid}")] if app.db.lessons() else [],
                      [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")])
 
 
@@ -174,8 +174,8 @@ async def student_page(c, app, sid, toast=None):
 
 
 # ---------------- boshlaydigan dars: guruhga keyin qo‘shilgan o‘quvchi oldingi darslarni ishlashi shart emas
-def start_rows(app, cb, now):
-    ns = sorted({n for t in app.db.lessons() if (n := g.lesson_no(t["title"])) is not None})[:80]
+def start_rows(app, cb, now, low=0):
+    ns = sorted({n for t in app.db.lessons() if (n := g.lesson_no(t["title"])) is not None and n >= low})[:80]
     row = [(f"✅ {n}" if n == now else str(n), f"{cb}:{n}") for n in ns]
     return [row[i:i + 5] for i in range(0, len(row), 5)]
 
@@ -191,7 +191,7 @@ async def c_start(c: CallbackQuery, app: App):
 async def c_start_do(c: CallbackQuery, app: App):
     sid, n = ints(c)
     old = app.db.student(sid)
-    app.db.x("UPDATE students SET start=? WHERE id=?", n, sid)
+    app.db.x("UPDATE students SET start=?, own=1 WHERE id=?", n, sid)
     await student_page(c, app, sid, f"✅ {n}-darsdan boshlaydi")
     if old["start"] != n:
         app.spawn(app.send_agendas(None, [app.db.student(sid)]))
@@ -201,8 +201,12 @@ async def c_start_do(c: CallbackQuery, app: App):
 async def c_group_start(c: CallbackQuery, app: App):
     gid = ints(c)[0]
     grp = app.db.group(gid)
-    await show(c, f"🚩 <b>{e(grp['name'])}</b>: guruhga endi qo‘shiladigan o‘quvchi qaysi darsdan boshlasin?\n"
-                  "Undan oldingi darslar unga chiqmaydi va talab qilinmaydi.", ikb(*start_rows(app, f"gt:{gid}", grp["start"]), [("⬅️ Orqaga", f"g:{gid}")]))
+    now, n = app.db.pace(gid), app.db.newcomer(gid)
+    await show(c, f"🚩 <b>{e(grp['name'])}</b>: endi qo‘shiladigan o‘quvchi <b>{n}-darsdan</b> boshlaydi. Oldingi darslar unga chiqmaydi va talab qilinmaydi.\n\n"
+                  + ("Bu guruh hozir turgan dars, u o‘zi yangilanib boradi. Tanlash shart emas. " if n == now else
+                     "Guruh oldinga yurgani sari bu dars o‘zi yangilanib boradi. ")
+                  + "Keyinroqdan boshlasin desangiz, darsni bosing. Bitta o‘quvchinikini uning kartasida o‘zgartirasiz.",
+               ikb(*start_rows(app, f"gt:{gid}", n, now or 0), [("⬅️ Orqaga", f"g:{gid}")]))
 
 
 @r.callback_query(F.data.startswith("gt:"))
@@ -220,7 +224,7 @@ async def c_group_start_do(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith("gta:"))
 async def c_group_start_all(c: CallbackQuery, app: App):
     gid, n = ints(c)
-    app.db.x("UPDATE students SET start=? WHERE group_id=? AND active=1", n, gid)
+    app.db.x("UPDATE students SET start=?, own=0 WHERE group_id=? AND active=1", n, gid)
     await show(c, *group_view(app, gid), toast=f"✅ Hamma {n}-darsdan boshlaydi")
     app.spawn(app.send_agendas(c.from_user.id, [s for s in app.db.students(gid) if s["tg_id"]]))
 

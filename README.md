@@ -27,7 +27,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 
 ## Qoidalar
 - O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 81% olinmaguncha aytilmaydi; dars testida 81% olingach shu zahoti aytiladi.
-- Dars testlari navbati: har darajada 81% olinmagan birinchi dars chiqadi, keyingilari yopiq. O‘quvchi 1-darsdan boshlaydi. Keyin qo‘shilganiga boshlaydigan darsi belgilanadi (`start`): bittasiga «Guruhlar → O‘quvchilar → ism → 🚩», guruhga endi qo‘shiladiganlarga guruh sahifasidagi «🚩»; undan oldingi darslar chiqmaydi va talab qilinmaydi. Avval 81% olingan darslar o‘tilgan hisoblanadi (`agenda`, `bot/db.py`).
+- Dars testlari navbati: har darajada 81% olinmagan birinchi dars chiqadi, keyingilari yopiq. Yangi o‘quvchi guruh hozir turgan darsdan o‘zi boshlaydi (`newcomer`, `pace`: oxirgi 30 kunda faol o‘quvchilar navbatining o‘rtasi; guruhning birinchi haftasida 1-dars). Istasa ustoz o‘zgartiradi: bittasiga «Guruhlar → O‘quvchilar → ism → 🚩», guruhga endi qo‘shiladiganlarga guruh sahifasidagi «🚩»; undan oldingi darslar chiqmaydi va talab qilinmaydi. Avval 81% olingan darslar o‘tilgan hisoblanadi (`agenda`, `bot/db.py`).
 - Ustoz ochgan testlar bir-birini ham, darslarni ham to‘smaydi. Natija 81% dan past bo‘lsa (`PASS`, `bot/grading.py`), muddat ichida qayta ishlanadi, muddat tugagach yopiladi; ustoz muddatni uzaytirsa, yana ochiladi. Eng yaxshi natija hisobga olinadi.
 - Qayta urinishlar orasida kamida 1 soat o‘tadi (`RETRY_WAIT`, `bot/grading.py`): foizga qarab ketma-ket taxmin qilib bo‘lmaydi. Erta yuborilgani urinish hisoblanmaydi, javoblar titulda qoladi.
 - «↩️ Ochishni bekor qilish» ustoz ochgan testni guruhdan qaytarib oladi.

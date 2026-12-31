@@ -63,7 +63,8 @@ def admin_help(app):
         return "Assalomu alaykum, ustoz! Tayyor testlarni ochish uchun Claude bergan /kalit xabarini shu yerga yuboring."
     out = ["Assalomu alaykum, ustoz!"]
     if app.db.tests():
-        out.append(f"Dars testlari doim ochiq: o‘quvchi {g.PASS}% olsa, keyingi dars testi o‘zi ochiladi. 1- va 2-daraja alohida navbatda.")
+        out.append(f"Dars testlari doim ochiq: o‘quvchi {g.PASS}% olsa, keyingi dars testi o‘zi ochiladi. 1- va 2-daraja alohida navbatda. "
+                   "Guruhga keyin qo‘shilgan o‘quvchi guruh turgan darsdan o‘zi boshlaydi.")
     grps = app.db.groups()
     if len(grps) == 1:
         out.append(f"O‘quvchilar shu havola orqali yoki botga start bosib ro‘yxatdan o‘tadi:\n{app.link(grps[0])}")
@@ -96,10 +97,12 @@ async def next_step(m, tg, app):
         if same and not app.db.one("SELECT 1 FROM subs WHERE student_id=?", same["id"]):
             app.db.x("UPDATE OR IGNORE parents SET student_id=? WHERE student_id=?", back["id"], same["id"])
             app.db.x("DELETE FROM students WHERE id=?", same["id"])     # ro‘yxatdagi bo‘sh nusxasi ikkilanmasin
-        app.db.x("UPDATE students SET active=1, tg_id=?, phone=?, name=?, group_id=?, joined=? WHERE id=?",
-                 tg, j["phone"], j["name"], grp["id"], time.time(), back["id"])
+        n = app.db.start_in(grp["id"], back) if grp["id"] != back["group_id"] or app.db.fresh(back["id"]) else back["start"]
+        app.db.x("UPDATE students SET active=1, tg_id=?, phone=?, name=?, group_id=?, joined=?, start=? WHERE id=?",
+                 tg, j["phone"], j["name"], grp["id"], time.time(), n, back["id"])
     elif same:
-        app.db.x("UPDATE students SET tg_id=?, phone=? WHERE id=?", tg, j["phone"], same["id"])
+        n = app.db.start_in(grp["id"], same) if app.db.fresh(same["id"]) and not same["own"] else same["start"]      # ro‘yxat ancha oldin kiritilgan bo‘lishi mumkin
+        app.db.x("UPDATE students SET tg_id=?, phone=?, start=? WHERE id=?", tg, j["phone"], n, same["id"])
     else:
         app.db.add_student(grp["id"], j["name"], tg, phone=j["phone"])
     await joined(m, app, tg)
