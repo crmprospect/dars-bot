@@ -20,7 +20,7 @@ panel() {
   if out=$(bash deploy/panel.sh 2>&1); then
     notify "✅ Boshqaruv sahifasi yoqildi. Xabar yozish joyining yonidagi «Boshqaruv» tugmasini bosing (ko‘rinmasa, botdan chiqib qayta kiring)."
   else
-    notify "Boshqaruv sahifasi yoqilmadi, bot avvalgidek ishlayapti. Shu xabarni Claude’ga yuboring:"$'\n'"$(printf '%s' "$out" | grep -F '❌' | tail -1 | cut -c1-600)"
+    notify "Boshqaruv sahifasi yoqilmadi, bot avvalgidek ishlayapti. Shu xabarni Claude’ga yuboring:"$'\n'"$(printf '%s' "$out" | grep -F '❌' | tail -1 | cut -c1-600)"$'\n'"$(printf '%s' "$out" | grep -iE '"level":"error"|timeout|refused' | tail -1 | cut -c1-500)"
   fi
   printf '%s\n' "$out" >> "$LOG"
 }
