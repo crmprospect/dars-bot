@@ -15,6 +15,8 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
+**📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Bot ota-onalarga o‘zi hech narsa yubormaydi.
+
 ## Yangi dars qo‘shish
 Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi, ochishni ustoz qiladi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
 
@@ -34,7 +36,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
 
 ## Tuzilishi
-`docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
+`bot/progress.py` hisobot bo‘limi, `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
 
 Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
 

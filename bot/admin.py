@@ -12,8 +12,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from . import grading as g
-from . import exam, report
-from .app import B_GROUPS, B_TESTS, OLD_TESTS, App, e, ikb
+from . import exam, progress, report
+from .app import B_GROUPS, B_REPORT, B_TESTS, OLD_TESTS, App, e, ikb
 
 
 class IsAdmin(BaseFilter):
@@ -159,6 +159,7 @@ async def c_student(c: CallbackQuery, app: App):
     done = [(t, h) for x in reversed(app.lessons()) for t in x if (h := app.db.history(t["id"], s["id"]))]
     res = "".join(f"\n• {e(g.name(t))}: {' → '.join(f'{p}%' for p in h[-8:])}" for t, h in done[-30:])
     await show(c, f"👤 <b>{e(s['name'])}</b>\nGuruhi: {e(app.db.group(s['group_id'])['name'])}\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
+        [("📊 Ota-onasi uchun hisobot", f"rs:{s['id']}:30")],
         [("🔀 Boshqa guruhga o‘tkazish", f"sm:{s['id']}")] if len(app.db.groups()) > 1 else [],
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],
         [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
@@ -705,6 +706,46 @@ async def c_report(c: CallbackQuery, app: App):
         return await c.answer("Test o‘chirilgan.", show_alert=True)
     await c.answer("Hisoblanmoqda…")
     await app.send_report(c.from_user.id, tid, gid)
+
+
+# ---------------- hisobot bo‘limi: guruh statistikasi va ota-onalar uchun alohida varaqalar
+def report_view(app, gid=0, days=30):
+    grps = app.db.groups()
+    if not gid and len(grps) != 1:
+        return ("📊 <b>Hisobot</b>\nGuruhni tanlang:" if grps else "Hali guruh yo‘q."), ikb(*[[(x["name"], f"rp:{x['id']}:{days}")] for x in grps[:90]])
+    gid = gid or grps[0]["id"]
+    st = app.db.students(gid)
+    return (f"📊 <b>{e(app.db.group(gid)['name'])}</b>, hisobot\nDavrni tanlang, keyin o‘quvchi ismini bosing: uning alohida varaqasi keladi, "
+            "uni ota-onasiga yo‘naltirasiz. Unda boshqa o‘quvchilar ko‘rinmaydi." if st else "Bu guruhda hali o‘quvchi yo‘q."), ikb(
+        [((f"✅ {nm}" if d == days else nm), f"rp:{gid}:{d}") for d, nm in progress.PERIODS.items()] if st else [],
+        [("📈 Guruh statistikasi (siz uchun)", f"rg:{gid}:{days}")] if st else [],
+        [("👨‍👩‍👧 Hamma o‘quvchining varaqasi", f"ra:{gid}:{days}")] if st else [],
+        *[[(f"👤 {s['name']}", f"rs:{s['id']}:{days}")] for s in st[:90]],
+        [("⬅️ Guruhlar", "rp:0:30")] if len(grps) > 1 else [])
+
+
+@r.message(F.text == B_REPORT)
+async def m_report(m: Message, state: FSMContext, app: App):
+    await state.clear()
+    t, kb = report_view(app)
+    await m.answer(t, reply_markup=kb)
+
+
+@r.callback_query(F.data.startswith("rp:"))
+async def c_report_view(c: CallbackQuery, app: App):
+    await show(c, *report_view(app, *ints(c)))
+
+
+@r.callback_query(F.data.startswith(("rg:", "ra:", "rs:")))
+async def c_report_send(c: CallbackQuery, app: App):
+    n, days = ints(c)
+    await c.answer("Tayyorlanmoqda…")
+    if c.data.startswith("rs:"):
+        await app.send_student(c.from_user.id, app.db.student(n), days)
+    elif c.data.startswith("rg:"):
+        await app.send_group(c.from_user.id, n, days)
+    else:
+        app.spawn(app.send_students(c.from_user.id, n, days))
 
 
 # ---------------- kalit

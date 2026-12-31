@@ -12,12 +12,13 @@ from aiogram.types import (BufferedInputFile, InlineKeyboardButton, InlineKeyboa
                            ReplyKeyboardMarkup, WebAppInfo)
 
 from . import exam, grading as g
-from . import report
+from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
 WEB_VERSION = "7"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
+B_REPORT = "📊 Hisobot"
 BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
 OLD_TESTS = "⏰ Muddat va natijalar"     # avvalgi menyu tugmasi, eski klaviaturalarda qolgan
 
@@ -102,8 +103,8 @@ class App:
                 rows.append([b])
             prev = t["title"] if t["level"] else None
         if admin:
-            rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_GROUPS)])
-            rows.append([KeyboardButton(text=B_NEW, web_app=WebAppInfo(
+            rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_REPORT)])
+            rows.append([KeyboardButton(text=B_GROUPS), KeyboardButton(text=B_NEW, web_app=WebAppInfo(
                 url=f"{self.cfg.web_url}ustoz.html?v={WEB_VERSION}"))])
         elif st:
             if not st["phone"]:
@@ -187,6 +188,38 @@ class App:
         for r in reps:
             for part in report.split(report.text(r)):
                 await self.send(chat_id, part)
+
+    async def send_student(self, chat_id, st, days, cache=None):
+        """O‘quvchining alohida varaqasi: ustoz uni ota-onaga yo‘naltiradi."""
+        s = progress.student(self.db, st, days, self.cfg.tz, cache)
+        if not s.items:
+            return await self.send(chat_id, progress.summary(s))
+        img = await asyncio.to_thread(progress.image, s)
+        for _ in range(3):
+            try:
+                return await self.bot.send_photo(chat_id, BufferedInputFile(img, "hisobot.png"), caption=progress.summary(s))
+            except TelegramRetryAfter as ex:
+                await asyncio.sleep(ex.retry_after + 1)
+            except TelegramAPIError as ex:
+                log.warning("hisobot ketmadi: %s", ex)
+                return await self.send(chat_id, progress.summary(s))
+
+    async def send_students(self, chat_id, gid, days):
+        cache, sts = {}, self.db.students(gid)
+        for st in sts:
+            await self.send_student(chat_id, st, days, cache)
+            await asyncio.sleep(0.3)
+        await self.send(chat_id, f"✅ {len(sts)} ta o‘quvchining hisoboti tayyor. Har birini o‘z ota-onasiga yo‘naltiring.")
+
+    async def send_group(self, chat_id, gid, days):
+        r = progress.group(self.db, gid, days, self.cfg.tz)
+        for img in await asyncio.to_thread(progress.group_images, r):
+            try:
+                await self.bot.send_photo(chat_id, BufferedInputFile(img, "guruh.png"))
+            except TelegramAPIError as ex:
+                log.warning("rasm ketmadi: %s", ex)
+        for part in report.split(progress.group_text(r)):
+            await self.send(chat_id, part)
 
     async def finish(self, tid, gid, why):
         """Testni guruh uchun yakunlaydi: ustozga hisobot, o‘quvchilarga shaxsiy tahlil."""

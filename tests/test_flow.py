@@ -13,7 +13,7 @@ from aiogram.types import CallbackQuery, Chat, Contact, Document, File, Message,
 
 from bot import grading as g
 from bot import report
-from bot.app import B_GROUPS, B_TESTS, App
+from bot.app import B_GROUPS, B_REPORT, B_TESTS, App
 from bot.config import Config
 from bot.db import DB
 from bot.main import dispatcher
@@ -515,6 +515,51 @@ def test_daily_backup(tmp_path):
         await env.app.backup(force=True)
         assert len(list((tmp_path / "zaxira").glob("dars-*.db"))) == 14 and f.exists()
         assert not [m for m in await env.say(10, "/zaxira") if type(m).__name__ == "SendDocument"]
+    run(go())
+
+
+def test_report_section_for_parents(tmp_path):
+    from bot import progress
+
+    async def go():
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B")
+        for n in (1, 2, 3):
+            await env.say(ADMIN, data={**TEST, "title": f"{n}-dars testi"})
+            await env.tap(ADMIN, f"d:{n}:1:1")
+        await env.say(ADMIN, data=EXAM)
+        await env.tap(ADMIN, "ea:4:1")
+        await env.say(10, data=ans("A", "A", "B", "x", t=1))
+        await env.say(10, data=ans("A", "B", "F", "Mehrob", t=1))
+        await env.say(10, data=ans("A", "A", "B", "x", t=2))
+        for uid, n in ((10, 40), (11, 20)):
+            await env.say(uid, data=exam_ans(n, t=4))
+        s = progress.student(env.db, env.db.by_tg(10), 30, env.app.cfg.tz)
+        assert [(i.title, i.state) for i in s.items] == [("1-dars", "ok"), ("2-dars", "redo"), ("Sertifikat 1", "exam")]     # ochiq turgan 3-dars hali kamchilik emas
+        env.db.x("UPDATE students SET joined=0")
+        env.db.x("UPDATE opens SET due=?", time.time() - 5)
+        await env.app.tick()
+        s = progress.student(env.db, env.db.by_tg(10), 30, env.app.cfg.tz)
+        assert [i.state for i in s.items] == ["ok", "redo", "locked", "exam"] and "ball" in s.items[-1].ball and s.items[0].history == [25, 100]
+        m = progress.student(env.db, env.db.by_tg(11), 7, env.app.cfg.tz)
+        assert [i.state for i in m.items] == ["missed", "locked", "locked", "exam"]
+        # menyu → guruh → o‘quvchi varaqasi: faqat o‘zining ismi
+        assert "Guruhni tanlang" in text(await env.say(ADMIN, B_REPORT))
+        assert "👤 Aliyev Vali" in str(await env.tap(ADMIN, "rp:1:7"))
+        out = await env.tap(ADMIN, "rs:1:30")
+        cap = [x.caption for x in out if type(x).__name__ == "SendPhoto"]
+        assert len(cap) == 1 and "Aliyev Vali" in cap[0] and "Topshirdi: <b>3/4</b>" in cap[0] and "Karimova" not in cap[0]
+        assert not [x for x in out if getattr(x, "chat_id", None) not in (None, ADMIN)]       # hech kimga o‘zi yubormaydi
+        out = await env.tap(ADMIN, "ra:1:0")
+        assert sum(type(x).__name__ == "SendPhoto" for x in out) == 3 and "3 ta o‘quvchining" in text(out)
+        out = await env.tap(ADMIN, "rg:1:30")
+        assert "umumiy statistika" in text(out) and "Sobirov Anvar" in text(out) and sum(type(x).__name__ == "SendPhoto" for x in out) == 1
+        for d in ("rp:0:30", "rp:2:30", "rg:2:30", "ra:2:7", "rs:1:7"):
+            assert await env.tap(ADMIN, d), d
+        env.db.x("UPDATE attempts SET at=at-40*86400")
+        env.db.x("UPDATE opens SET due=due-40*86400")
+        assert "test bo‘lmagan" in text(await env.tap(ADMIN, "rs:1:30"))
+        assert not await env.tap(10, "rs:2:30") and not text(await env.say(10, B_REPORT))
     run(go())
 
 

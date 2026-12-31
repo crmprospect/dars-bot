@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardM
 
 from . import grading as g
 from . import health, seed
-from .app import B_GROUPS, B_PHONE, B_REFRESH, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
+from .app import B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -288,12 +288,12 @@ async def join_name(m: Message, app: App):
     admin = uid in app.cfg.admins
     if app.db.by_tg(uid) or (admin and not j):
         raise SkipHandler
-    if admin and m.text in (B_TESTS, B_GROUPS, OLD_TESTS):
+    if admin and m.text in (B_TESTS, B_GROUPS, B_REPORT, OLD_TESTS):
         app.db.drop(f"join:{uid}")
         raise SkipHandler       # ustoz menyuni bosdi: ism emas
     if j.get("phone") and not j.get("name"):
         name = " ".join(m.text.split())
-        if name in (B_TESTS, B_GROUPS, B_STATS, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
+        if name in (B_TESTS, B_GROUPS, B_STATS, B_REPORT, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
             return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
         set_join(app, uid, name=name)
     await next_step(m, uid, app)
