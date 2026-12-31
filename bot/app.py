@@ -17,7 +17,8 @@ from . import report
 log = logging.getLogger("dars")
 e = html.escape
 WEB_VERSION = "7"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
-B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "⏰ Muddat va natijalar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
+B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
+OLD_TESTS = "⏰ Muddat va natijalar"     # avvalgi menyu tugmasi, eski klaviaturalarda qolgan
 
 
 def ikb(*rows):
@@ -31,6 +32,7 @@ class App:
         self.username = ""
         self.tasks = set()
         self.picked = {}        # ustoz bir nechta dars belgilayotganda: (ustoz, guruh) -> darslar
+        self.plan = {}          # ustoz test ochayotganda: ustoz -> {n, tids, due, gids}
         self.relevel = {}       # daraja o‘zgargan o‘quvchi: (eski daraja, vaqt)
 
     def spawn(self, coro):

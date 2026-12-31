@@ -13,7 +13,7 @@ from aiogram.types import CallbackQuery, Chat, Contact, Document, File, Message,
 
 from bot import grading as g
 from bot import report
-from bot.app import B_GROUPS, App
+from bot.app import B_GROUPS, B_TESTS, App
 from bot.config import Config
 from bot.db import DB
 from bot.main import dispatcher
@@ -289,7 +289,8 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
         code = env.db.groups()[0]["code"]
         # ustoz o‘z havolasini bosib, keyin menyuni bossa, menyu ism deb olinmaydi
         await env.say(ADMIN, f"/start {code}")
-        assert "Qaysi darajani" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
+        assert "Qaysi bo‘limdagi" in text(await env.say(ADMIN, "⏰ Muddat va natijalar")) and not env.db.by_tg(ADMIN)
+        assert "Qaysi bo‘limdagi" in text(await env.say(ADMIN, B_TESTS))
         assert "Mening guruhim" in text(await env.say(ADMIN, B_GROUPS)) and not env.db.by_tg(ADMIN)
         assert "Server yuklamasi" in text(await env.say(ADMIN, "/holat"))
         await env.tap(ADMIN, "d:1:1:-1")
@@ -298,7 +299,7 @@ def test_seed_and_free_choice(tmp_path, monkeypatch):
             await env.phone(uid)
             assert buttons(await env.say(uid, f"Familiya Ism{uid}"), uid) == both[:1]
         await env.say(11, data=ans("A", "B", "F", "x", t=1))
-        out = await env.tap(ADMIN, "tl")
+        out = await env.tap(ADMIN, "tg:1")
         assert out[-1].reply_markup.inline_keyboard[0][0].callback_data == "l:1:1" and "1-daraja, ochiq" in str(out[-1].reply_markup)
         rep = text(await env.tap(ADMIN, "end:1:1"), ADMIN)
         assert "Topshirdi: <b>1/3</b>" in rep and "Yubormaganlar (2)" in rep and "Ism12" in rep
@@ -370,6 +371,64 @@ def test_many_lessons_and_debt(tmp_path):
     run(go())
 
 
+def test_section_test_due_group(tmp_path):
+    """Yangi tartib: bo‘lim → daraja → test → muddat → guruh."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env, "11-A", "11-B", "11-V")
+        env.db.add_student(2, "Olimov Olim", 20, phone="+1")
+        kb = lambda ms: [(b.text, b.callback_data) for m in ms if getattr(m, "reply_markup", None) and m.reply_markup.inline_keyboard for r in m.reply_markup.inline_keyboard for b in r]  # noqa: E731
+        find = lambda ms, s: next(d for t, d in kb(ms) if s in t)  # noqa: E731
+        for n in (10, 2):
+            for lv in (1, 2):
+                await env.say(ADMIN, data={**TEST, "title": f"{n}-dars testi", "level": lv})
+        await env.say(ADMIN, data={**TEST, "title": "1-savol testi"})
+        await env.say(ADMIN, data={"k": "test", "title": "Moslashtirish", "types": "m*2", "keys": list("ABCDEF"), "topics": []})
+        await env.say(ADMIN, data=EXAM)
+        out = await env.say(ADMIN, B_TESTS)
+        assert [t for t, _ in kb(out)] == ["📘 Dars testlari (4)", "🎓 Milliy sertifikat testi (1)", "🧩 MS test namunasi (2)"]
+        out = await env.tap(ADMIN, "sec:d")
+        assert [t for t, _ in kb(out)][:2] == ["1-daraja", "2-daraja"]
+        out = await env.tap(ADMIN, find(out, "2-daraja"))
+        assert [t for t, _ in kb(out)][1:3] == ["▫️ 2-dars: ochilmagan", "▫️ 10-dars: ochilmagan"]
+        out = await env.tap(ADMIN, find(out, "2-dars"))
+        tid = next(t["id"] for t in env.db.tests() if (t["title"], t["level"]) == ("2-dars testi", 2))
+        assert "2-dars testi, 2-daraja" in text(out)
+        out = await env.tap(ADMIN, find(out, "Ertaga"))
+        assert "Ochiladigan test" in text(out) and not [d for t, d in kb(out) if "Ochish" in t] and not env.db.all("SELECT 1 FROM opens")
+        out = await env.tap(ADMIN, find(out, "11-B"))
+        old = find(out, "Ochish (1")
+        out = await env.tap(ADMIN, old)
+        assert [tuple(o)[:2] for o in env.db.all("SELECT * FROM opens")] == [(tid, 2)]
+        assert "2-dars" in text(out, 20) and not text(out, 10) and "11-B" in text(out)
+        # ishlatilgan yoki eski xabardagi tugma hech narsa ochmaydi
+        assert "eskirgan" in str(await env.tap(ADMIN, old)) and len(env.db.all("SELECT 1 FROM opens")) == 1
+        # test sahifasidan guruh natijasi; ochiq holat guruh tanlashda ham ko‘rinadi
+        out = await env.tap(ADMIN, f"t:{tid}")
+        assert find(out, "📊 11-B") == f"o:{tid}:2"
+        assert "11-B (" in str(kb(await env.tap(ADMIN, f"td1:{tid}:0")))
+        # MS namunasi: bir nechtasi birdan, boshqa sana, hamma guruhga
+        out = await env.tap(ADMIN, "sec:n")
+        out = await env.tap(ADMIN, find(out, "Bir nechtasini"))
+        assert not [t for t, _ in kb(out) if "Ertaga" in t]
+        for nm in ("1-savol", "Moslashtirish"):
+            out = await env.tap(ADMIN, find(out, nm))
+        await env.tap(ADMIN, find(out, "Boshqa sana"))
+        out = await env.say(ADMIN, "28.02 20:00")
+        assert "28.02" in text(out) and "Moslashtirish" in text(out)
+        out = await env.tap(ADMIN, find(out, "Hamma guruhni"))
+        out = await env.tap(ADMIN, find(out, "Ochish (3"))
+        assert len(env.db.all("SELECT 1 FROM opens")) == 7 and text(out, 10).count("Test ochildi") == 1
+        # sertifikat: javoblar kiritilgach, muddat bosilsa hamma guruhga ochiladi
+        out = await env.tap(ADMIN, "sec:e")
+        out = await env.tap(ADMIN, find(await env.tap(ADMIN, find(out, "Sertifikat 1")), "Ertaga"))
+        assert all("Sertifikat 1" in text(out, u) for u in (10, 11, 20))
+        for d in ("sec:x", "sl:n:0", "sl:d:0", "mm:d:1", "md:d:1:1", "mc:d:1", "tdd:1", "td1:1:1", "pg:1:1", "pa:1", "g:1", "tg:1"):
+            assert await env.tap(ADMIN, d), d
+        assert not text(await env.tap(10, "sec:d"))     # o‘quvchiga ustoz bo‘limi ochilmaydi
+    run(go())
+
+
 def test_register_choose_group_and_move(tmp_path):
     async def go():
         env = Env(tmp_path)
@@ -389,7 +448,7 @@ def test_register_choose_group_and_move(tmp_path):
         assert "faqat ustoz" in text(await env.say(10, f"/start {env.db.group(2)['code']}")) and env.db.by_tg(10)["group_id"] == 1
         # test faqat tanlangan guruhga
         await env.say(ADMIN, data=TEST)
-        assert "qaysi guruhga" in text(await env.say(ADMIN, "⏰ Muddat va natijalar"))
+        assert "Qaysi bo‘limdagi" in text(await env.say(ADMIN, "⏰ Muddat va natijalar"))
         out = await env.tap(ADMIN, "d:1:2:1")
         assert not text(out, 10)
         assert "ochiq emas" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob")))

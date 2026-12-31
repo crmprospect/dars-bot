@@ -44,7 +44,7 @@ async def main():
     new = seed.load(app)
     if new:
         for a in cfg.admins:
-            await app.send(a, "📚 Yangi testlar tayyor: " + html.escape(seed.short(new)) + ". Ular hali hech kimga ochilmagan: «⏰ Muddat va natijalar» bo‘limida o‘zingiz ochasiz.", reply_markup=app.menu(a))
+            await app.send(a, "📚 Yangi testlar tayyor: " + html.escape(seed.short(new)) + ". Ular hali hech kimga ochilmagan: «📝 Testlar» bo‘limida o‘zingiz ochasiz.", reply_markup=app.menu(a))
     app.spawn(app.scheduler())
     await dispatcher(app).start_polling(bot)
 

@@ -147,6 +147,11 @@ def series(title) -> tuple:
     return order(title)[:2]
 
 
+def section(t) -> str:
+    """Testlar bo‘limi: d — dars testlari, e — milliy sertifikat testi, n — MS test namunasi (savol shakllari bo‘yicha)."""
+    return "e" if t["exam"] else "d" if t["level"] or order(t["title"])[0] == 0 else "n"
+
+
 def ranges(test) -> dict:
     """{mavzu: "1–5, 9-savollar"}; savollari sochilgan mavzuda faqat soni: "28 ta savol"."""
     out, n = {}, {}

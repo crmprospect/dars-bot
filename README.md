@@ -11,7 +11,7 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 ## Ustoz uchun
 1. Bir marta `/kalit ...` xabarini botga yuborasiz: `testlar/` dagi tayyor testlar yuklanadi, guruh bo‘lmasa bittasi o‘zi yaratiladi. Testlar hali hech kimga ko‘rinmaydi.
 2. O‘quvchi botga start bosib, bir marta telefon raqamini yuboradi, ism-familiyasini yozadi va guruhini tanlaydi (guruh bitta bo‘lsa yoki guruh havolasi bilan kirsa, tanlash so‘ralmaydi). Guruhni keyin faqat ustoz o‘zgartiradi: Guruhlar → O‘quvchilar → ism → «🔀 Boshqa guruhga o‘tkazish».
-3. **⏰ Muddat va natijalar** → guruh → dars → daraja → «Ertaga 23:59». Bir nechtasini birdan ochish: «☑️ Bir nechtasini tanlash». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
+3. **📝 Testlar** → bo‘lim (dars testlari, milliy sertifikat testi, MS test namunasi) → dars testida daraja → test → muddat → guruh → «🚀 Ochish». Bir nechtasini birdan ochish: «☑️ Bir nechtasini tanlash». Bir guruhning hamma testlari: **👥 Guruhlar** → guruh → «📝 Shu guruh testlari va natijalari». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 

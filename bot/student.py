@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardM
 
 from . import grading as g
 from . import health, seed
-from .app import B_GROUPS, B_PHONE, B_REFRESH, B_STATS, B_TESTS, App, e, ikb
+from .app import B_GROUPS, B_PHONE, B_REFRESH, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -63,7 +63,7 @@ def admin_help(app):
     grps = app.db.groups()
     if len(grps) == 1:
         out.append(f"O‘quvchilar shu havola orqali yoki botga start bosib ro‘yxatdan o‘tadi:\n{app.link(grps[0])}")
-    out.append("Test ochish: <b>⏰ Muddat va natijalar</b> → dars → daraja → «Ertaga 23:59». "
+    out.append("Test ochish: <b>📝 Testlar</b> → bo‘lim → test → muddat → guruh. "
                "Bir nechtasini birdan ochish uchun «☑️ Bir nechtasini tanlash»ni bosing.")
     return "\n\n".join(out)
 
@@ -275,12 +275,12 @@ async def join_name(m: Message, app: App):
     admin = uid in app.cfg.admins
     if app.db.by_tg(uid) or (admin and not j):
         raise SkipHandler
-    if admin and m.text in (B_TESTS, B_GROUPS, "📝 Testlar"):
+    if admin and m.text in (B_TESTS, B_GROUPS, OLD_TESTS):
         app.db.drop(f"join:{uid}")
         raise SkipHandler       # ustoz menyuni bosdi: ism emas
     if j.get("phone") and not j.get("name"):
         name = " ".join(m.text.split())
-        if name in (B_TESTS, B_GROUPS, B_STATS, "📝 Testlar") or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
+        if name in (B_TESTS, B_GROUPS, B_STATS, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
             return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
         set_join(app, uid, name=name)
     await next_step(m, uid, app)
