@@ -27,6 +27,8 @@ class Item:
     late: bool = False
     ball: str = ""                  # sertifikat balli
     n: int = 1                      # nechta test (matnlar turi bitta qator)
+    won: int = 0                    # matnlar qatorida: nechtasidan o‘tgan
+    total: int = 0                  # matnlar qatorida: foizlar yig‘indisi
     at: float = 0                   # oxirgi urinish vaqti
 
 
@@ -58,34 +60,36 @@ class Student:
 
     @property
     def avg(self):
-        """Ishlangan testlar o‘rtachasi; matnlar qatorida har matn bitta test bo‘lib sanaladi."""
-        return round(sum(i.pct * i.n for i in self.done) / sum(i.n for i in self.done)) if self.done else None
+        """Ishlangan testlar o‘rtachasi; matnlar qatorida har matn bitta test bo‘lib sanaladi. Pastga yaxlitlanadi: 80,9% hali 81% emas."""
+        return sum(i.total or i.pct * i.n for i in self.done) // sum(i.n for i in self.done) if self.done else None
 
     @property
     def passed(self):
-        return sum(i.state == "ok" for i in self.items)
+        return sum(i.won if i.state == "matn" else i.state == "ok" for i in self.items)
 
 
 def period(days, tz, now=None) -> str:
     end = dt.datetime.fromtimestamp(now or time.time(), tz)
     if not days:
         return f"{end:%d.%m.%Y} gacha, hamma testlar"
-    return f"{end - dt.timedelta(days=days):%d.%m.%Y} – {end:%d.%m.%Y}"
+    return f"{end - dt.timedelta(days=days - 1):%d.%m.%Y} – {end:%d.%m.%Y}"
 
 
-def student(db, st, days, tz, exams=None) -> Student:
-    """days=0: hamma testlar. exams: hisoblangan sertifikat natijalari (guruh bo‘yicha takror hisoblamaslik uchun)."""
-    now, exams = time.time(), {} if exams is None else exams
-    since = now - days * DAY if days else 0
+def student(db, st, days, tz, exams=None, end=None) -> Student:
+    """days=0: hamma testlar; aks holda bugun bilan birga shuncha kun. end: haftalik hisobot vaqti, shundan oldingi rosa days sutka
+    (bitta urinish ikki haftaning hisobotiga tushmaydi). exams: hisoblangan sertifikat natijalari (guruh bo‘yicha takror hisoblamaslik uchun)."""
+    now, exams = end or time.time(), {} if exams is None else exams
+    today = dt.datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    since = 0 if not days else now - days * DAY if end else (today - dt.timedelta(days=days - 1)).timestamp()
     opens = {o["test_id"]: o for o in db.opens(st["group_id"])}
-    subs = {r["test_id"] for r in db.all("SELECT DISTINCT test_id FROM attempts WHERE student_id=? AND at>=?", st["id"], since)}
+    subs = {r["test_id"] for r in db.all("SELECT DISTINCT test_id FROM attempts WHERE student_id=? AND at>? AND at<=?", st["id"], since, end or 1e12)}
     items, agg, texts = [], {}, {}
     for t in sorted(filter(None, map(db.test, subs | set(opens))), key=lambda t: (g.section(t), g.order(t["title"]), t["level"])):
         o, name = opens.get(t["id"]), g.name(t).replace(" testi", "")
-        end = o and (o["due"] or o["closed_at"])
+        due = o and (o["due"] or o["closed_at"])
         if t["id"] not in subs:
             # muddati shu davrda tugagan va topshirilmagan test; ochiq turgani hali kamchilik emas
-            if o and end and since <= end <= now and end >= st["joined"] and db.missing(t, st):
+            if o and due and since < due <= now and due >= st["joined"] and db.missing(t, st):
                 items.append(Item(name, "missed"))
             continue
         sub, p = db.best(t, st["id"])
@@ -95,7 +99,7 @@ def student(db, st, days, tz, exams=None) -> Student:
                 agg.setdefault(n, []).append(v)
             continue
         hist = db.history(t["id"], st["id"])
-        it = Item(name, _state(t, p), p, hist, bool(end and (sub["first_at"] or 0) > end), at=sub["at"])
+        it = Item(name, _state(t, p), p, hist, bool(due and (sub["first_at"] or 0) > due), at=sub["at"])
         if t["exam"] and db.fully_closed(t["id"]):
             if t["id"] not in exams:
                 exams[t["id"]] = ex.build(db, t)
@@ -107,8 +111,9 @@ def student(db, st, days, tz, exams=None) -> Student:
             agg.setdefault(n, []).append(v)
     reading = db.texts(st)
     for w, v in ((w, texts[w]) for w, *_ in reading if w in texts):
-        items.append(Item(f"{w[0].upper()}{w[1:]}lar", "matn", round(sum(p for p, _ in v) / len(v)), [], ball=f"{len(v)} ta matn ishladi, {sum(ok for _, ok in v)} tasidan o‘tdi", n=len(v)))
-    topics = sorted(((n, round(sum(v) / len(v))) for n, v in agg.items()), key=lambda x: x[1])
+        items.append(Item(f"{w[0].upper()}{w[1:]}lar", "matn", sum(p for p, _ in v) // len(v), [], ball=f"{len(v)} ta matn ishladi, {sum(ok for _, ok in v)} tasidan o‘tdi", n=len(v),
+                          won=sum(ok for _, ok in v), total=sum(p for p, _ in v)))
+    topics = sorted(((n, sum(v) // len(v)) for n, v in agg.items()), key=lambda x: x[1])
     return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics, db.progress(st), reading)
 
 
@@ -167,6 +172,11 @@ def _head(d, title, sub):
     return y + 60
 
 
+def _more(topics, limit) -> str:
+    """Mavzular sig‘masa: ko‘rsatilganlarning hammasi zaif bo‘lsagina «eng zaiflari» deyiladi."""
+    return "" if len(topics) <= limit else " (eng zaiflari)" if topics[limit - 1][1] < g.PASS else " (zaifidan boshlab)"
+
+
 def _title(d, y, text, col=INK):
     d.text((PAD, y + 34), text, font=_f(30, True), fill=col)
     return y + 84
@@ -219,8 +229,7 @@ def image(s: Student) -> bytes:
         y += 36
         d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
     if s.topics:
-        more = len(s.topics) > TOPICS
-        y = _bars(d, y, "Mavzular bo‘yicha bilimi" + (" (eng zaiflari)" if more else ""), s.topics[:TOPICS])
+        y = _bars(d, y, "Mavzular bo‘yicha bilimi" + _more(s.topics, TOPICS), s.topics[:TOPICS])
     return _png(img, y)
 
 
@@ -280,7 +289,7 @@ def mine(s: Student, left: list) -> bytes:
         for name, n, note in left:
             row(name, n, note, RED, RED)
     if s.topics:
-        y = _bars(d, y, "Ishlagan testlardagi mavzular" + (" (eng zaiflari)" if len(s.topics) > MINE else ""), s.topics[:MINE])
+        y = _bars(d, y, "Ishlagan testlardagi mavzular" + _more(s.topics, MINE), s.topics[:MINE])
     return _png(img, y)
 
 
@@ -334,7 +343,7 @@ def one(db, st, t, tz, exams=None) -> One:
         out.lines.append(f"Muddat: {fmt(end)}")
     got = [b[1] for s in db.students(st["group_id"]) if (b := db.best(t, s["id"]))]
     if len(got) > 2:                # ikki kishida o‘rtacha boshqa o‘quvchining bahosini oshkor qiladi
-        out.mean = round(sum(got) / len(got))
+        out.mean = sum(got) // len(got)
     best = db.best(t, st["id"])
     if not best:
         if end and end <= now or db.locked(t, st):
@@ -394,8 +403,7 @@ def one_image(s: One) -> bytes:
         d.text((PAD, y), _wrap(d, line, _f(26), W - 2 * PAD, 1)[0], font=_f(26), fill=GREY)
         y += 38
     if s.topics:
-        more = len(s.topics) > TOPICS
-        y = _bars(d, y, "Shu testdagi mavzular" + (" (eng zaiflari)" if more else ""), s.topics[:TOPICS])
+        y = _bars(d, y, "Shu testdagi mavzular" + _more(s.topics, TOPICS), s.topics[:TOPICS])
     return _png(img, y)
 
 
@@ -414,7 +422,7 @@ class Group:
     @property
     def avg(self):
         v = [s.avg for s in self.rows if s.avg is not None]
-        return round(sum(v) / len(v)) if v else None
+        return sum(v) // len(v) if v else None
 
 
 def group(db, gid, days, tz) -> Group:
@@ -425,7 +433,7 @@ def group(db, gid, days, tz) -> Group:
     for s in rows:
         for n, p in s.topics:
             agg.setdefault(n, []).append(p)
-    topics = sorted(((n, round(sum(v) / len(v))) for n, v in agg.items()), key=lambda x: x[1])
+    topics = sorted(((n, sum(v) // len(v)) for n, v in agg.items()), key=lambda x: x[1])
     return Group(db.group(gid)["name"], period(days, tz), rows, topics)
 
 
@@ -466,6 +474,6 @@ def group_images(r: Group) -> list[bytes]:
             y += 58
             d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
         if k == len(pages) - 1 and r.topics:
-            y = _bars(d, y, "Guruhning eng zaif mavzulari" if len(r.topics) > TOPICS else "Mavzular bo‘yicha", r.topics[:TOPICS])
+            y = _bars(d, y, "Mavzular bo‘yicha" + _more(r.topics, TOPICS), r.topics[:TOPICS])
         out.append(_png(img, y))
     return out

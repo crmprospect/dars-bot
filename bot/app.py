@@ -225,9 +225,9 @@ class App:
             for part in report.split(report.text(r)):
                 await self.send(chat_id, part)
 
-    async def send_student(self, chat_id, st, days, cache=None):
+    async def send_student(self, chat_id, st, days, cache=None, end=None):
         """O‘quvchining alohida varaqasi: ustoz uni ota-onaga yo‘naltiradi."""
-        s = progress.student(self.db, st, days, self.cfg.tz, cache)
+        s = progress.student(self.db, st, days, self.cfg.tz, cache, end)
         return await self._sheet(chat_id, progress.summary(s), s.items and await asyncio.to_thread(progress.image, s))
 
     async def send_one(self, chat_id, st, t, cache=None):

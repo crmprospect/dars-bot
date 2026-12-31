@@ -100,9 +100,9 @@ async def weekly(app, now=None):
     if now.weekday() != DAY or now.hour < HOUR or app.db.get("weekly") == day:
         return False
     app.db.put("weekly", day)       # bot o‘rtada o‘chib yonsa ham ikki marta bormasin
-    n, cache = 0, {}
+    n, cache, end = 0, {}, now.replace(hour=HOUR, minute=0, second=0, microsecond=0).timestamp()
     for p in app.db.parents():
-        n += bool(await app.send_student(p["tg_id"], app.db.student(p["student_id"]), 7, cache))
+        n += bool(await app.send_student(p["tg_id"], app.db.student(p["student_id"]), 7, cache, end))
         await asyncio.sleep(0.3)
     if n:
         for a in app.cfg.admins:

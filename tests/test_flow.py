@@ -1167,6 +1167,16 @@ def test_parents_get_results(tmp_path):
         out = env.s.sent[k:]
         assert kinds(out, 50) == ["SendPhoto"] and "Aliyev Vali" in text(out, 50) and "Karimova" not in text(out, 50) and kinds(out, 11) == ["SendPhoto"] and "2 ta ota-onaga" in text(out, ADMIN)
         assert kinds(await env.tap(50, "week"), 50) == ["SendPhoto"] and not kinds(await env.tap(51, "week"), 51)
+        # bitta urinish faqat bitta haftaning hisobotiga tushadi
+        end, sid = sunday.timestamp(), db.add_student(1, "Hafta Sinov")
+        for at in (end - 7 * 86400 - 1, end - 7 * 86400, end - 60, end, end + 1):
+            db.x("DELETE FROM attempts WHERE student_id=?", sid)
+            db.x("DELETE FROM subs WHERE student_id=?", sid)
+            db.add_sub(db.test(t1), sid, ["A"] * 3, at)
+            weeks = [len(progress.student(db, db.student(sid), 7, tz, None, end + k * 7 * 86400).done) for k in (-1, 0, 1)]
+            assert sum(weeks) == 1 and weeks.index(1) == (0 if at <= end - 7 * 86400 else 1 if at <= end else 2)
+        assert progress.student(db, db.student(sid), 7, tz, None, end).period == "28.12.2026 – 03.01.2027"
+        db.remove(sid)
         # begona odam ustoz tugmalarini bosa olmaydi
         pid = db.parents(1)[0]["id"]
         await env.tap(50, f"otdd:{pid}")

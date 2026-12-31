@@ -40,7 +40,7 @@ class Report:
 
     @property
     def avg(self):
-        return round(sum(r.pct for r in self.rows) / len(self.rows)) if self.rows else 0
+        return sum(r.pct for r in self.rows) // len(self.rows) if self.rows else 0
 
 
 def build(db, test, gid) -> Report:
@@ -69,7 +69,7 @@ def build(db, test, gid) -> Report:
         for m in all_marks:
             for t, p in g.by_topic(test, m):
                 agg.setdefault(t, []).append(p)
-        r.topics = sorted(((t, round(sum(p) / k)) for t, p in agg.items()), key=lambda t: t[1])
+        r.topics = sorted(((t, sum(p) // k) for t, p in agg.items()), key=lambda t: t[1])
         r.hard = sorted(((i, g.pct(c, k)) for i, c in zip(lab, cnt) if g.pct(c, k) < 50),
                         key=lambda t: t[1])[:7]
     return r
