@@ -15,6 +15,7 @@ if [ "${1:-}" = off ]; then
   say "Boshqaruv sahifasi o‘chirildi. Bot avvalgidek ishlayveradi."; exit 0
 fi
 
+say "Nima qilinadi: dars-panel nomli bitta alohida dastur qo‘shiladi (443-port), .env ga PANEL_URL qatori yoziladi, dars-bot qayta yonadi. Boshqa botlarga tegilmaydi."
 say "1/3. Tekshiruv"
 NET=$($SUDO docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' dars-bot 2>/dev/null | head -1)
 [ -n "$NET" ] || die "dars-bot ishlamayapti. Avval botni yoqing: docker compose up -d"
@@ -28,7 +29,7 @@ echo "Server manzili: $IP, 443-port bo‘sh."
 say "2/3. Himoyalangan manzilni ochish"
 $SUDO docker run -d --name dars-panel --restart unless-stopped --network "$NET" -p 443:443 \
   --log-opt max-size=5m --log-opt max-file=2 -e "PANEL_IP=$IP" \
-  -v dars-panel-data:/data -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 >/dev/null || fail "Yoqilmadi, yuqoridagi xatoni yuboring."
+  -v dars-panel-data:/data -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 >/dev/null || { $SUDO docker rm -f dars-panel >/dev/null 2>&1; fail "Yoqilmadi (443-port band bo‘lishi mumkin), boshqa dasturlarga tegilmadi. Yuqoridagi xatoni yuboring."; }
 for _ in $(seq 1 30); do
   sleep 3
   # sertifikat faqat internetdan 443-portga kira olgandagina beriladi: shu tekshiruv ochiqligini ham isbotlaydi
