@@ -143,6 +143,26 @@ def order(title) -> tuple:
     return (0 if m[2] == "dars" else 1, m[2], int(m[1]), title) if m else (2, "", 0, title)
 
 
+def word(title) -> str:
+    """«1-ilmiy matn» → «ilmiy matn»: matnli testning turi."""
+    return re.sub(r"^\s*\d+\s*-\s*", "", title)
+
+
+def line(t):
+    """Doim ochiq testning navbati (dars darajasi yoki matn turi); ustoz ochadigan testda None."""
+    return {"d": ("d", t["level"]), "m": ("m", word(t["title"]))}.get(section(t))
+
+
+def need(t) -> int:
+    """O‘tish foizi. Matnda 5 ta savol bor: 81% bittasiga ham xato qoldirmaydi, shuning uchun 5 tadan 4 tasi yetarli."""
+    return 80 if t["body"] else PASS
+
+
+def enough(t) -> int:
+    n = full(t["types"])
+    return next(k for k in range(n + 1) if pct(k, n) >= need(t))
+
+
 def lesson_no(title):
     """«10-dars testi» → 10; raqamli dars bo‘lmasa None."""
     o = order(title)
@@ -150,8 +170,9 @@ def lesson_no(title):
 
 
 def section(t) -> str:
-    """Testlar bo‘limi: d — dars testlari, e — milliy sertifikat testi, n — MS test namunasi (savol shakllari bo‘yicha)."""
-    return "e" if t["exam"] else "d" if t["level"] or order(t["title"])[0] == 0 else "n"
+    """Testlar bo‘limi: d — dars testlari, e — milliy sertifikat testi, n — MS test namunasi (savol shakllari bo‘yicha),
+    m — matni botda chiqadigan testlar."""
+    return "e" if t["exam"] else "m" if t["body"] else "d" if t["level"] or order(t["title"])[0] == 0 else "n"
 
 
 def ranges(test) -> dict:
@@ -196,6 +217,8 @@ def name(t) -> str:
 
 
 def button(t, retry=False) -> str:
+    if t.get("body"):
+        return f"{'🔁' if retry else '📖'} {t['title']}"
     mark = "🔁 Qayta:" if retry else "🎓" if t.get("exam") else "✍️"
     return f"{mark} {t['title'].removesuffix(' testi')}, {t['level']}-daraja" if t["level"] else f"{mark} {t['title']}"
 

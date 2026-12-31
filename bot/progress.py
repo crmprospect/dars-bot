@@ -21,7 +21,7 @@ e = html.escape
 @dataclass
 class Item:
     title: str
-    state: str                      # ok | redo (dars, qayta ishlaydi) | low (muddatli test, 81% ga yetmagan) | missed | locked | exam | wait
+    state: str                      # ok | redo (dars, qayta ishlaydi) | low (muddatli test, 81% ga yetmagan) | missed | locked | exam | wait | matn (bir turdagi matnlar birga)
     pct: int | None = None          # eng yaxshi natija
     history: list = field(default_factory=list)
     late: bool = False
@@ -37,6 +37,8 @@ class Student:
     items: list
     topics: list                    # [(mavzu, foiz)], zaifidan kuchlisiga
     road: list = field(default_factory=list)        # dars testlari: [(daraja, o‘tgani, hammasi)], davrdan qat’i nazar
+
+    texts: list = field(default_factory=list)       # matnlar: [(turi, o‘tgani, hammasi)]
 
     @property
     def lessons(self):
@@ -68,7 +70,7 @@ def student(db, st, days, tz, exams=None) -> Student:
     since = now - days * DAY if days else 0
     opens = {o["test_id"]: o for o in db.opens(st["group_id"])}
     subs = {r["test_id"] for r in db.all("SELECT DISTINCT test_id FROM attempts WHERE student_id=? AND at>=?", st["id"], since)}
-    items, agg = [], {}
+    items, agg, texts = [], {}, {}
     for t in sorted(filter(None, map(db.test, subs | set(opens))), key=lambda t: (g.section(t), g.order(t["title"]), t["level"])):
         o, name = opens.get(t["id"]), g.name(t).replace(" testi", "")
         end = o and (o["due"] or o["closed_at"])
@@ -78,6 +80,11 @@ def student(db, st, days, tz, exams=None) -> Student:
                 items.append(Item(name, "missed"))
             continue
         sub, p = db.best(t, st["id"])
+        if t["body"]:       # 50 ta matn 50 qator bo‘lmasin: har turi bitta qatorda
+            texts.setdefault(g.word(t["title"]), []).append((p, p >= g.need(t)))
+            for n, v in g.by_topic(t, g.marks(t, sub["answers"])):
+                agg.setdefault(n, []).append(v)
+            continue
         hist = db.history(t["id"], st["id"])
         it = Item(name, _state(t, p), p, hist, bool(end and (sub["first_at"] or 0) > end))
         if t["exam"] and db.fully_closed(t["id"]):
@@ -89,8 +96,11 @@ def student(db, st, days, tz, exams=None) -> Student:
         items.append(it)
         for n, v in g.by_topic(t, g.marks(t, sub["answers"])):
             agg.setdefault(n, []).append(v)
+    reading = db.texts(st)
+    for w, v in ((w, texts[w]) for w, *_ in reading if w in texts):
+        items.append(Item(f"{w[0].upper()}{w[1:]}lar", "matn", round(sum(p for p, _ in v) / len(v)), [], ball=f"{len(v)} ta matn ishladi, {sum(ok for _, ok in v)} tasidan o‘tdi"))
     topics = sorted(((n, round(sum(v) / len(v))) for n, v in agg.items()), key=lambda x: x[1])
-    return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics, db.progress(st))
+    return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics, db.progress(st), reading)
 
 
 def _state(t, p) -> str:
@@ -113,6 +123,8 @@ def summary(s: Student) -> str:
     out = [f"👤 <b>{e(s.name)}</b>, {e(s.group)}", f"🗓 {s.period}", ""]
     if s.road:
         out.append("📘 Dars testlari: " + ", ".join(f"{f'{lv}-darajada ' if lv else ''}<b>{a}/{n}</b> tasidan o‘tgan" for lv, a, n in s.road))
+    if s.texts:
+        out.append("📖 Matnlar: " + ", ".join(f"{e(w)} <b>{a}/{n}</b>" for w, a, n in s.texts))
     if not s.items:
         return "\n".join(out + ["Bu davrda test topshirmagan." if s.road else "Bu davrda test bo‘lmagan."])
     out.append(f"Topshirdi: <b>{len(s.done)}/{len(s.items)}</b>" + (f", o‘rtacha natija: <b>{s.avg}%</b>" if s.done else ""))
@@ -205,7 +217,7 @@ def tests_of(db, gid=0, sid=0) -> list:
     else:
         rows = db.all("SELECT b.test_id FROM subs b JOIN students s ON s.id=b.student_id WHERE s.group_id=? AND s.active=1", gid)
     ids = {r["test_id"] for r in [*rows, *db.opens(gid)]}
-    return sorted(filter(None, map(db.test, ids)), key=lambda t: (g.section(t), g.order(t["title"]), t["level"]))
+    return sorted((t for t in map(db.test, ids) if t and not t["body"]), key=lambda t: (g.section(t), g.order(t["title"]), t["level"]))
 
 
 @dataclass

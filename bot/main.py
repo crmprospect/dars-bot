@@ -8,7 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import ErrorEvent, LinkPreviewOptions
 
-from . import admin, config, health, seed, student
+from . import admin, config, health, matn, seed, student
 from .app import App
 from .db import DB
 
@@ -27,7 +27,7 @@ def dispatcher(app: App) -> Dispatcher:
     dp = Dispatcher(app=app)
     dp.update.outer_middleware(health.Timing())
     dp.errors.register(on_error)
-    dp.include_routers(student.r, admin.r)
+    dp.include_routers(matn.r, student.r, admin.r)
     return dp
 
 

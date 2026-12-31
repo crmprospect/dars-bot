@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from . import grading as g
-from . import exam, progress, report
+from . import exam, matn, progress, report
 from .app import B_GROUPS, B_REPORT, B_TESTS, OLD_TESTS, App, e, ikb
 
 
@@ -286,10 +286,11 @@ def status(app, o):
 
 
 # Dars testlari doim ochiq (81% → keyingisi). Qolganini ustoz ochadi: bo‘lim → test → muddat → guruh
-SECTIONS = {"d": "📘 Dars testlari", "e": "🎓 Milliy sertifikat testi", "n": "🧩 MS test namunasi"}
+SECTIONS = {"d": "📘 Dars testlari", "m": "📖 Matnlar", "e": "🎓 Milliy sertifikat testi", "n": "🧩 MS test namunasi"}
 
 
 ALWAYS = f"Doim ochiq, muddatsiz. O‘quvchi {g.PASS}% olsa, keyingi dars testi o‘zi ochiladi. 1- va 2-daraja alohida navbat."
+ALWAYS_M = "Doim ochiq, muddatsiz. Har turi alohida navbat: o‘quvchi 5 ta savoldan kamida 4 tasini topsa, keyingi matn o‘zi chiqadi."
 SEND = [("📣 O‘quvchilarga testlarini yuborish", "sn")]
 
 
@@ -303,7 +304,25 @@ def tests_view(app):
             ikb(*[[(f"{nm} ({len(section_tests(app, s))})", f"sec:{s}")] for s, nm in SECTIONS.items()]))
 
 
+def text_kinds(app) -> list[str]:
+    return list(dict.fromkeys(g.word(t["title"]) for t in app.db.always("m")))
+
+
+def texts_view(app, k=None):
+    """Matn turlari; k berilsa, shu turdagi matnlar."""
+    kinds, ts = text_kinds(app), app.db.always("m")
+    if not kinds:
+        return f"<b>{SECTIONS['m']}</b>\nHali matn yo‘q. Matnlar faylini (.json) shu yerga yuborsangiz, qo‘shiladi.", ikb([("⬅️ Bo‘limlar", "tl")])
+    if k is None or k >= len(kinds):
+        return f"<b>{SECTIONS['m']}</b>\n{ALWAYS_M}\n\nTurini tanlang:", ikb(
+            *[[(f"{w[0].upper()}{w[1:]}lar ({sum(g.word(t['title']) == w for t in ts)})", f"sl:m:{i}")] for i, w in enumerate(kinds)], SEND, [("⬅️ Bo‘limlar", "tl")])
+    rows = [(f"{(x := overall(app, t['id']))[0]} {t['title']}: {x[1]}", f"t:{t['id']}") for t in ts if g.word(t["title"]) == kinds[k]][:90]
+    return f"<b>{SECTIONS['m']}</b>\n{ALWAYS_M}\nMatnni tanlang:", ikb(*[[x] for x in rows], [("⬅️ Orqaga", "sec:m")])
+
+
 def section_view(app, sec):
+    if sec == "m":
+        return texts_view(app)
     lvs = sorted({t["level"] for t in section_tests(app, sec)}, key=lambda n: n or 9)
     if sec != "d" or len(lvs) < 2:
         return list_view(app, sec, lvs[0] if lvs else 0)
@@ -315,7 +334,7 @@ def overall(app, tid):
     """Test guruhlarda qay holatda: belgi va qisqa izoh."""
     grps = app.db.groups()
     t = app.db.test(tid)
-    if g.section(t) == "d":
+    if g.line(t):
         n = app.db.passed_count(tid)
         return "✅" if n else "▫️", f"{n} kishi o‘tdi"
     os = [o for x in grps if (o := app.db.open_(tid, x["id"]))]
@@ -324,12 +343,16 @@ def overall(app, tid):
     return ("🟢", f"ochiq{where}") if live else ("🔒", "yakunlangan") if os else ("▫️", "ochilmagan")
 
 
-def back_of(t):
+def back_of(app, t):
+    if t["body"]:
+        return f"sl:m:{text_kinds(app).index(g.word(t['title']))}"
     return f"sl:{g.section(t)}:{t['level']}" if g.section(t) == "d" else f"sec:{g.section(t)}"
 
 
 def list_view(app, sec, level, picked=None):
     """Bo‘limdagi testlar; picked — bir nechtasi belgilanayotgan bo‘lsa, tanlanganlar."""
+    if sec == "m":
+        return texts_view(app, level)
     ts, rows = section_tests(app, sec, level if sec == "d" else None)[:80], []
     for t in ts:
         nm = t["title"].removesuffix(" testi")
@@ -383,7 +406,7 @@ def plan_view(app, uid):
     n = len(p["gids"])
     return text + "Guruhni belgilang va «Ochish»ni bosing. Shu zahoti o‘quvchilarga xabar boradi.", ikb(
         *rows, [("Belgilarni olish" if n == len(grps) else "Hamma guruhni belgilash", f"pa:{p['n']}")] if len(grps) > 1 else [],
-        [(f"🚀 Ochish ({n} ta guruh)", f"po:{p['n']}")] if n else [], [("⬅️ Bekor qilish", back_of(tests[0]) if tests else "tl")])
+        [(f"🚀 Ochish ({n} ta guruh)", f"po:{p['n']}")] if n else [], [("⬅️ Bekor qilish", back_of(app, tests[0]) if tests else "tl")])
 
 
 def group_tests(app, gid):
@@ -391,9 +414,10 @@ def group_tests(app, gid):
     ts = [t for s in "en" for t in section_tests(app, s)][:80]
     rows = [[(f"{'▫️' if not (o := app.db.open_(t['id'], gid)) else '🔒' if o['closed_at'] else '🟢'} {t['title'].removesuffix(' testi')}: {status(app, o)}",
               f"o:{t['id']}:{gid}")] for t in ts]
-    return (f"👥 <b>{e(app.db.group(gid)['name'])}</b>\nDars testlari doim ochiq. Qolgan testni bosib, muddat qo‘ying: u faqat shu guruhga ochiladi."
+    return (f"👥 <b>{e(app.db.group(gid)['name'])}</b>\nDars testlari va matnlar doim ochiq. Qolgan testni bosib, muddat qo‘ying: u faqat shu guruhga ochiladi."
             if app.db.tests() else "Hali test yo‘q."), ikb(
-        [("📘 Dars testlari natijalari", f"tb:{gid}")] if app.db.lessons() else [], *rows,
+        [("📘 Dars testlari natijalari", f"tb:{gid}")] if app.db.lessons() else [],
+        [("📖 Matnlar natijalari", f"tm:{gid}")] if app.db.always("m") else [], *rows,
         [("☑️ Bir nechtasini birdan ochish", "mm:n:0")] if len(section_tests(app, "n")) > 1 else [], [("⬅️ Guruh", f"g:{gid}")])
 
 
@@ -410,6 +434,14 @@ async def c_group_lessons(c: CallbackQuery, app: App):
     await show(c, *group_lessons(app, *ints(c)))
 
 
+@r.callback_query(F.data.startswith("tm:"))
+async def c_group_texts(c: CallbackQuery, app: App):
+    gid = ints(c)[0]
+    rows = [f"{i}. {e(s['name'])}: " + ", ".join(f"{e(w)} {a}/{n}" for w, a, n in app.db.texts(s)) for i, s in enumerate(app.db.students(gid)[:60], 1)]
+    await show(c, f"👥 <b>{e(app.db.group(gid)['name'])}</b>, matnlar\nHar o‘quvchi nechta matndan o‘tgani:\n\n" + ("\n".join(rows) or "Guruhda o‘quvchi yo‘q."),
+               ikb([("⬅️ Orqaga", f"tg:{gid}")]))
+
+
 @r.callback_query(F.data.in_({"sn", "sny"}))
 async def c_send_all(c: CallbackQuery, app: App):
     """Har o‘quvchiga o‘z navbatidagi testlari; bosilgach, bir marta so‘raladi."""
@@ -423,12 +455,12 @@ async def c_send_all(c: CallbackQuery, app: App):
 
 def is_lesson(app, tid):
     t = app.db.test(tid)
-    return bool(t) and g.section(t) == "d"
+    return bool(t) and bool(g.line(t))
 
 
 async def always_open(c, app, tid):
     """Eski xabardagi muddat tugmasi dars testida bosildi."""
-    await show(c, *test_view(app, tid), toast="Dars testlari doim ochiq, muddat qo‘yilmaydi.")
+    await show(c, *test_view(app, tid), toast="Bu test doim ochiq, muddat qo‘yilmaydi.")
 
 
 def exam_view(app, tid):
@@ -507,14 +539,18 @@ def test_view(app, tid):
         text += "\n".join(rows[:TOPICS]) + (f"\n… va yana {more} ta mavzu" if more > 0 else "") + "\n"
     else:
         text += "Mavzular kiritilmagan, tahlil savol raqamlari bo‘yicha chiqadi.\n"
+    if t["body"]:
+        rows = [[(f"📊 {x['name']}: {app.db.passed_count(tid, x['id'])}/{len(app.db.students(x['id']))} o‘tdi", f"o:{tid}:{x['id']}")] for x in app.db.groups()[:80]]
+        return f"📖 <b>{e(t['title'])}</b>\n{e(app.db.body(tid)['nom'])}\nSavollar: {g.total(t['types'])}\n\n{ALWAYS_M}", ikb(
+            *rows, [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Matnni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(app, t))])
     if g.section(t) == "d":
         rows = [[(f"📊 {x['name']}: {app.db.passed_count(tid, x['id'])}/{sum(app.db.applies(t, s) for s in app.db.students(x['id']))} o‘tdi", f"o:{tid}:{x['id']}")] for x in app.db.groups()[:80]]
         return text + "\n" + ALWAYS + (" Natijani ko‘rish uchun guruhni bosing." if rows else ""), ikb(
-            *rows, [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(t))])
+            *rows, [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(app, t))])
     opened = [(x, o) for x in app.db.groups() if (o := app.db.open_(tid, x["id"]))]
     text += "\nOchish uchun muddatni tanlang, keyin guruh so‘raladi." + (" Natijani ko‘rish uchun guruhni bosing." if opened else "")
     return text, ikb(*due_rows(f"td1:{tid}", f"tc:{tid}"), *[[(f"📊 {x['name']}: {status(app, o)}", f"o:{tid}:{x['id']}")] for x, o in opened[:60]],
-                     [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(t))])
+                     [("🔑 Kalit", f"k:{tid}"), ("🗑 O‘chirish", f"td:{tid}")], [("👁 Titulni ko‘rish", f"pv:{tid}")], [("⬅️ Orqaga", back_of(app, t))])
 
 
 def open_view(app, tid, gid):
@@ -526,18 +562,20 @@ def open_view(app, tid, gid):
     lock = [s["name"] for s in none if app.db.locked(t, s)]
     miss = [s["name"] for s in none if s["name"] not in lock]
     best = [(s, b) for s in st if (b := app.db.best(t, s["id"]))]
-    redo = [(s, b) for s, b in best if b[1] < g.PASS]
-    lesson = g.section(t) == "d"
+    redo = [(s, b) for s, b in best if b[1] < g.need(t)]
+    lesson = bool(g.line(t))
     text = (f"📝 <b>{e(g.name(t))}</b>, {e(grp['name'])}\nHolat: <b>{'doim ochiq' if lesson else status(app, o)}</b>\n"
-            f"Topshirdi: {len(st) - len(none)}/{len(st)}" + ("" if t["exam"] else f", {g.PASS}% dan o‘tdi: {len(best) - len(redo)}"))
+            f"Topshirdi: {len(st) - len(none)}/{len(st)}" + ("" if t["exam"] else f", {g.need(t)}% dan o‘tdi: {len(best) - len(redo)}"))
     if redo and not t["exam"]:
-        text += f"\n\n🔁 {g.PASS}% dan past:\n" + "\n".join(
+        text += f"\n\n🔁 {g.need(t)}% dan past:\n" + "\n".join(
             f"• {e(s['name'])}: {b[1]}% ({b[0]['tries']}-urinish)" for s, b in redo[:40])
     if miss and (o or lesson):
-        text += ("\n\nNavbati shu darsda, hali yubormagan:\n" if lesson else "\n\nYubormaganlar:\n") + "\n".join(f"• {e(n)}" for n in miss[:40])
+        text += ("\n\nNavbati shu testda, hali yubormagan:\n" if lesson else "\n\nYubormaganlar:\n") + "\n".join(f"• {e(n)}" for n in miss[:40])
     if lock:
         text += "\n\n🔒 Navbati kelmaganlar:\n" + "\n".join(f"• {e(n)}" for n in lock[:20])
     p = f"{tid}:{gid}"
+    if t["body"]:
+        return text, ikb([("⚙️ Matn sahifasi", f"t:{tid}")], [("⬅️ Orqaga", f"tm:{gid}")])
     if lesson:
         return text, ikb([("📊 Hisobot", f"r:{p}"), ("⚙️ Test tafsiloti", f"t:{tid}")], [("⬅️ Orqaga", f"tb:{gid}")])
     live = o and not o["closed_at"]
@@ -658,7 +696,7 @@ async def c_plan(c: CallbackQuery, app: App):
     t = app.db.test(tids[0])
     await show(c, f"✅ Ochildi: <b>{e(g.name(t)) if len(tids) == 1 else f'{len(tids)} ta test'}</b>\n👥 {names}\n⏰ "
                   + (f"{app.fmt(p['due'])} gacha" if p["due"] else "muddatsiz"),
-               ikb([("⬅️ Testlar", back_of(t))]), toast="✅ Ochildi")
+               ikb([("⬅️ Testlar", back_of(app, t))]), toast="✅ Ochildi")
 
 
 @r.callback_query(F.data.startswith("tg:"))
@@ -683,7 +721,10 @@ async def c_cancel(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith("pv:"))
 async def c_preview(c: CallbackQuery, app: App):
     await c.answer()
-    if app.db.test(ints(c)[0]):
+    t = app.db.test(ints(c)[0])
+    if t and t["body"]:
+        return await matn.show_text(app, c.from_user.id, t)
+    if t:
         await c.message.answer("Titulni pastdagi ✍️ tugmadan oching. Sinov javobi saqlanmaydi.",
                                reply_markup=app.menu(c.from_user.id, ints(c)[0]))
 
@@ -910,7 +951,7 @@ def tell_new(app, tids):
 @r.message(F.document)
 async def t_file(m: Message, app: App):
     """Tayyor test fayli (.json): bitta test yoki testlar ro‘yxati."""
-    if not (m.document.file_name or "").lower().endswith(".json") or (m.document.file_size or 0) > 500_000:
+    if not (m.document.file_name or "").lower().endswith(".json") or (m.document.file_size or 0) > 5_000_000:
         return await m.answer("Test yaratish uchun tayyor .json faylni yuboring.")
     buf = io.BytesIO()
     await app.bot.download(m.document, buf)
@@ -918,7 +959,21 @@ async def t_file(m: Message, app: App):
         items = json.loads(buf.getvalue().decode("utf-8-sig"))
     except ValueError:
         return await m.answer("❌ Fayl o‘qilmadi.")
-    tell_new(app, [await save_test(m, d, app) for d in (items if isinstance(items, list) else [items])])
+    items = items if isinstance(items, list) else [items]
+    texts = [d for d in items if isinstance(d, dict) and d.get("body")]
+    if texts:
+        await save_texts(m, texts, app)
+    tell_new(app, [await save_test(m, d, app) for d in items if d not in texts])
+
+
+async def save_texts(m, items, app):
+    """Matnlar fayli: o‘nlab matn uchun ustozga bitta xabar."""
+    new, upd, bad = matn.load(app, items)
+    out = (["Qo‘shildi: <b>" + str(len(new)) + "</b> ta matn"] if new else []) + ([f"Yangilandi: <b>{upd}</b> ta"] if upd else []) \
+        + ([f"❌ Qo‘shilmadi: {len(bad)} ta\n" + "\n".join(f"• {e(x)}" for x in bad[:10])] if bad else [])
+    t, kb = texts_view(app)
+    await m.answer(("✅ " if new or upd else "") + "\n".join(out) + "\n\n" + t, reply_markup=kb)
+    tell_new(app, new)
 
 
 # ---------------- matnli javoblar

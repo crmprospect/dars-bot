@@ -103,12 +103,12 @@ class App:
             tests = []
         prev = None
         for t in tests:     # bir darsning darajalari bir qatorda
-            b = KeyboardButton(text=g.button(t, t["id"] in retry), web_app=WebAppInfo(url=self.test_url(t, st)))
-            if t["level"] and prev == t["title"]:
+            b = KeyboardButton(text=g.button(t, t["id"] in retry), web_app=None if t["body"] else WebAppInfo(url=self.test_url(t, st)))
+            if t["body"] and prev == "matn" and len(rows[-1]) < 2 or t["level"] and prev == t["title"]:
                 rows[-1].append(b)
             else:
                 rows.append([b])
-            prev = t["title"] if t["level"] else None
+            prev = "matn" if t["body"] else t["title"] if t["level"] else None
         if admin:
             rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_REPORT)])
             rows.append([KeyboardButton(text=B_GROUPS), KeyboardButton(text=B_NEW, web_app=WebAppInfo(
@@ -122,14 +122,14 @@ class App:
     def lessons(self):
         """Darslar, oxirgi dars birinchi; har biri darajalar ro‘yxati."""
         out = {}
-        for t in self.db.tests():
+        for t in [t for t in self.db.tests() if not t["body"]]:
             out.setdefault((t["title"], 0 if t["level"] else t["id"]), []).append(t)
         return [sorted(x, key=lambda t: t["level"]) for _, x in
                 sorted(out.items(), key=lambda i: g.order(i[0][0]), reverse=True)]
 
     def pending_text(self, st):
         items, road = self.db.agenda(st, time.time()), self.db.progress(st)
-        out, given = [], [o for o in items if g.section(o) != "d"]
+        out, given = [], [o for o in items if not g.line(o)]
         if road:
             lines = []
             for o in items:
@@ -138,12 +138,18 @@ class App:
             lines += [f"• 🎉 {f'{lv}-daraja: ' if lv else ''}hamma darsdan o‘tdingiz" for lv, a, n in road if a == n]
             out.append("📘 <b>Dars testlari</b> (doim ochiq, muddatsiz)\n" + "\n".join(lines)
                        + (f"\n{g.PASS}% olsangiz, keyingi dars testi ochiladi." if any(a < n for _, a, n in road) else ""))
+        if texts := self.db.texts(st):
+            now = [o for o in items if o["body"]]
+            lines = [f"• <b>{e(o['title'])}</b>" + self._again(o) for o in now] + [
+                f"• 🎉 hamma {e(w)}dan o‘tdingiz" for w, a, n in texts if a == n]
+            out.append("📖 <b>Matnlar</b> (doim ochiq, muddatsiz)\n" + "\n".join(lines)
+                       + (f"\n{len(self.db.test(now[0]['test_id'])['types'])} ta savoldan kamida {g.enough(self.db.test(now[0]['test_id']))} tasiga to‘g‘ri javob bersangiz, keyingi matn chiqadi." if now else ""))
         if given:
             out.append("⏰ <b>Ustoz ochgan testlar</b>\n" + "\n".join(
                 f"• <b>{e(g.name(o))}</b>: " + (f"{self.fmt(o['due'])} gacha" if o["due"] else "muddatsiz") + self._again(o) for o in given))
         if not items:
             return "\n\n".join(out + ["Hozir topshiriladigan ochiq test yo‘q. Yangi test ochilganda xabar beraman."])
-        return "\n\n".join(out + ["Titulni ochish uchun pastdagi tugmani bosing."])
+        return "\n\n".join(out + ["Ochish uchun pastdagi tugmani bosing." if any(o["body"] for o in items) else "Titulni ochish uchun pastdagi tugmani bosing."])
 
     def _again(self, o) -> str:
         """Qayta ishlanadigan testning izohi."""
@@ -183,8 +189,9 @@ class App:
         for s in self.reachable():
             new = [o for o in self.db.agenda(s, time.time()) if o["test_id"] in tids]
             if new:
-                await self.send(s["tg_id"], "📘 Yangi dars testi: " + ", ".join(f"<b>{e(g.name(o))}</b>" for o in new)
-                                + "\n\nTitulni ochish uchun pastdagi tugmani bosing.", reply_markup=self.menu(s["tg_id"]))
+                await self.send(s["tg_id"], "\n".join(f"{head}: " + ", ".join(f"<b>{e(g.name(o))}</b>" for o in x) for head, x in (
+                    ("📘 Yangi dars testi", [o for o in new if not o["body"]]), ("📖 Yangi matn", [o for o in new if o["body"]])) if x)
+                                + "\n\nOchish uchun pastdagi tugmani bosing.", reply_markup=self.menu(s["tg_id"]))
                 await asyncio.sleep(0.05)
 
     def reachable(self) -> list:
@@ -363,7 +370,7 @@ class App:
         """O‘quvchining oxirgi testlari: har urinish foizi va oxirgi urinish tahlili."""
         out = []
         ids = [r["test_id"] for r in self.db.all(
-            "SELECT test_id, MAX(id) m FROM attempts WHERE student_id=? GROUP BY test_id ORDER BY m DESC LIMIT ?", st["id"], limit)]
+            "SELECT test_id, MAX(id) m FROM attempts WHERE student_id=? AND test_id IN (SELECT id FROM tests WHERE body IS NULL) GROUP BY test_id ORDER BY m DESC LIMIT ?", st["id"], limit)]
         for t in [self.db.test(i) for i in reversed(ids)]:
             at = self.db.attempts(t["id"], st["id"])
             if t["exam"]:

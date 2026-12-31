@@ -1,0 +1,196 @@
+"""Matnli testlar (1-ilmiy matn, 1-badiiy matn, ...): matn va savollar botning o‘zida chiqadi, javob tugmalar bilan belgilanadi.
+Dars testlari kabi doim ochiq, har turi o‘z navbatida: keyingi matn oldingisidan yetarli to‘g‘ri javob berilgach chiqadi."""
+import json
+import re
+import time
+
+from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CallbackQuery, Message
+
+from . import grading as g
+from .app import App, e, ikb
+from .report import split
+
+r = Router()
+r.message.filter(F.chat.type == "private")
+LIMIT = 3900
+
+
+# ---------------- fayldan o‘qish
+def parse(d):
+    """Fayldagi bitta matnli test: (nom, turlar, kalit, mavzular, matn). Shakli xato bo‘lsa ValueError."""
+    title, types, keys, topics, level = g.parse_test(d)
+    b = d["body"]
+    if level or d.get("exam") or not re.match(r"\d+-\S", title):
+        raise ValueError(f"«{title}»: nomi «1-ilmiy matn» kabi raqam bilan boshlansin")
+    if set(types) != {"4"}:
+        raise ValueError(f"«{title}»: savollar faqat A–D bo‘ladi")
+    out = {"nom": str(b.get("nom") or ""), "muallif": str(b.get("muallif") or ""), "matn": [[str(n), str(p)] for n, p in b["matn"]],
+           "jadval": b.get("jadval") or None, "lugat": str(b.get("lugat") or ""), "savollar": [[str(q), [str(o) for o in os]] for q, os in b["savollar"]]}
+    if len(out["savollar"]) != len(types) or any(len(os) != 4 for _, os in out["savollar"]):
+        raise ValueError(f"«{title}»: savollar yoki variantlar soni mos emas")
+    if any(len(e(x)) > LIMIT for _, x in out["matn"]) or len(questions({"title": title}, out)) > LIMIT:
+        raise ValueError(f"«{title}»: bitta qismi yoki savollari Telegram xabariga sig‘maydi")
+    return title, types, keys, topics, out
+
+
+def load(app, items) -> tuple[list, int, list]:
+    """Matnlarni qo‘shadi, bor bo‘lsa yangilaydi: (qo‘shilgan testlar, yangilanganlari soni, xatolar)."""
+    new, upd, bad = [], 0, []
+    old = {t["title"]: t for t in app.db.tests()}
+    for d in items:
+        try:
+            title, types, keys, topics, body = parse(d)
+            t = old.get(title)
+            if t and not t["body"]:
+                raise ValueError(f"«{title}» nomli boshqa test bor")
+            if t and t["types"] != types and app.db.one("SELECT 1 FROM subs WHERE test_id=?", t["id"]):
+                raise ValueError(f"«{title}»: javoblar bor, savollar soni o‘zgarmaydi")
+        except (ValueError, TypeError, KeyError, AttributeError) as ex:
+            bad.append(str(ex))
+            continue
+        if t:
+            app.db.set_body(t["id"], types, keys, topics, body)
+            upd += 1
+        else:
+            new.append(app.db.add_test(title, types, keys, topics, body=body))
+            old[title] = app.db.test(new[-1])
+    return new, upd, bad
+
+
+# ---------------- ko‘rsatish
+def rich(s) -> str:
+    """**qalin** belgisi; juft bo‘lmasa olib tashlanadi."""
+    p = e(s).split("**")
+    return "".join(f"<b>{x}</b>" if i % 2 and x else x for i, x in enumerate(p)) if len(p) % 2 else "".join(p)
+
+
+def reading(t, b) -> list[str]:
+    out = [f"📖 <b>{e(t['title'])}</b>", "", f"<b>{e(b['nom'])}</b>"] + ([f"<i>{e(b['muallif'])}</i>"] if b["muallif"] else [])
+    for n, p in b["matn"]:
+        out += ["", *([f"<b>{e(n)}</b>"] if n else []), *rich(p).split("\n")]
+    if b["jadval"]:
+        head, *rows = b["jadval"]["qatorlar"]
+        out += ["", f"📋 <b>{e(b['jadval']['sarlavha'])}</b>"]
+        for name, *cells in rows:
+            out.append(f"• <b>{rich(str(name))}</b>: " + "; ".join(
+                (f"{rich(str(h))} – " if len(cells) > 1 else "") + rich(str(c)) for h, c in zip(head[1:], cells)))
+    if b["lugat"]:
+        out += ["", f"<b>Lug‘at:</b> <i>{e(b['lugat'])}</i>"]
+    return split("\n".join(out), LIMIT)
+
+
+def questions(t, b) -> str:
+    return f"❓ <b>{e(t['title'])}</b>, savollar\n" + "\n".join(
+        f"\n<b>{i}.</b> {rich(q)}\n" + "\n".join(f"{l}) {rich(o)}" for l, o in zip("ABCD", os)) for i, (q, os) in enumerate(b["savollar"], 1))
+
+
+def grid(app, uid, t):
+    got = draft(app, uid, t)
+    n = sum(bool(x) for x in got)
+    return ikb(*[[(f"✅ {i}{l}" if a == l else f"{i}{l}", f"qa:{t['id']}:{i}:{l}") for l in "ABCD"] for i, a in enumerate(got, 1)],
+               [(f"📨 Yuborish ({n}/{len(got)})", f"qs:{t['id']}")])
+
+
+def draft(app, uid, t) -> list[str]:
+    a = json.loads(app.db.get(f"q:{uid}:{t['id']}") or "[]")
+    return a if len(a) == len(t["types"]) else [""] * len(t["types"])
+
+
+async def show_text(app, chat_id, t, buttons=True):
+    b = app.db.body(t["id"])
+    for p in reading(t, b):
+        await app.send(chat_id, p)
+    await app.send(chat_id, questions(t, b) + ("\n\nJavobingizni pastdagi tugmalardan belgilang, keyin «📨 Yuborish»ni bosing." if buttons else ""),
+                   reply_markup=grid(app, chat_id, t) if buttons else None)
+
+
+def current(app, uid, tid=None, title=None):
+    """O‘quvchining hozir ishlaydigan matni: (o‘quvchi, agenda qatori) yoki (o‘quvchi, None)."""
+    st = app.db.by_tg(uid)
+    return st, next((o for o in app.db.agenda(st, time.time()) if o["body"] and (o["test_id"] == tid or o["title"] == title)), None) if st else None
+
+
+@r.message(F.text.startswith(("📖 ", "🔁 ")))
+async def open_text(m: Message, app: App):
+    uid = m.from_user.id
+    st, o = current(app, uid, title=m.text[2:].strip())
+    if not st:
+        return await m.answer("Avval ro‘yxatdan o‘ting: /start ni bosing.")
+    if not o:       # eski tugma: shu orada keyingi matnga o‘tgan
+        return await m.answer(app.pending_text(st), reply_markup=app.menu(uid))
+    wait = o["again"] > time.time()
+    await show_text(app, uid, app.db.test(o["test_id"]), not wait)
+    if wait:
+        await m.answer(f"⏳ Natijangiz {o['pct']}%. Matnni yana o‘qib chiqing, javob berish soat {app.hour(o['again'])} dan keyin ochiladi: "
+                       "o‘shanda shu tugmani yana bosasiz.", reply_markup=app.menu(uid))
+
+
+# ---------------- javob
+async def markup(c, kb):
+    try:
+        await c.message.edit_reply_markup(reply_markup=kb)
+    except TelegramBadRequest:      # o‘zgarmagan yoki xabar eskirgan
+        pass
+
+
+def allowed(app, uid, tid):
+    """(test, agenda qatori); ustoz sinab ko‘rayotgan bo‘lsa qator None; ruxsat bo‘lmasa (None, None)."""
+    t = app.db.test(tid)
+    st, o = current(app, uid, tid)
+    if not t or not t["body"] or not o and (st or uid not in app.cfg.admins):
+        return None, None
+    return t, o
+
+
+@r.callback_query(F.data.startswith("qa:"))
+async def pick(c: CallbackQuery, app: App):
+    _, tid, i, l = c.data.split(":")
+    uid = c.from_user.id
+    t, _ = allowed(app, uid, int(tid))
+    if not t:
+        await c.answer("Bu matn siz uchun tugagan.")
+        return await markup(c, None)
+    a = draft(app, uid, t)
+    if not 1 <= int(i) <= len(a) or l not in "ABCD":
+        return await c.answer()
+    same = a[int(i) - 1] == l
+    a[int(i) - 1] = l
+    app.db.put(f"q:{uid}:{t['id']}", json.dumps(a))
+    await c.answer(f"{i}-savol: {l}")
+    if not same:
+        await markup(c, grid(app, uid, t))
+
+
+@r.callback_query(F.data.startswith("qs:"))
+async def submit(c: CallbackQuery, app: App):
+    uid, now = c.from_user.id, time.time()
+    t, o = allowed(app, uid, int(c.data[3:]))
+    if not t:
+        await c.answer("Bu matn siz uchun tugagan.")
+        return await markup(c, None)
+    a = draft(app, uid, t)
+    if not all(a):
+        return await c.answer("Belgilanmagan savol: " + ", ".join(str(i) for i, x in enumerate(a, 1) if not x), show_alert=True)
+    marks = g.marks(t, a)
+    n, wrong = sum(marks), g.join(i for i, ok in enumerate(marks, 1) if not ok)
+    if not o:       # ustoz sinovi
+        await c.answer()
+        app.db.drop(f"q:{uid}:{t['id']}")
+        return await c.message.answer(f"👁 <b>{e(t['title'])}</b>: sinov, natija saqlanmadi. To‘g‘ri: {n}/{len(a)}"
+                                      + (f"\nXato savollar: {wrong}" if wrong else ""))
+    if now < o["again"]:
+        return await c.answer(f"Qayta javob berish soat {app.hour(o['again'])} dan keyin ochiladi.", show_alert=True)
+    st = app.db.by_tg(uid)
+    app.db.add_sub(t, st["id"], a, now)
+    app.db.drop(f"q:{uid}:{t['id']}")
+    await c.answer()
+    await markup(c, None)
+    head = f"<b>{e(t['title'])}</b>: {n}/{len(a)} to‘g‘ri"
+    if app.db.passed(t, st["id"]):
+        text = f"✅ {head}." + (f"\n❌ Xato savollar: {wrong}" if wrong else "") + "\n\n" + app.pending_text(st)
+    else:
+        text = (f"⚠️ {head}. Keyingi matn ochilishi uchun kamida {g.enough(t)} ta to‘g‘ri javob kerak.\n\n"
+                f"Matnni yana bir marta o‘qib chiqing. Soat {app.hour(app.db.retry_at(t['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta ishlaysiz.")
+    await c.message.answer(text, reply_markup=app.menu(uid))

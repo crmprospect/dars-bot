@@ -63,6 +63,8 @@ def admin_help(app):
     grps = app.db.groups()
     if len(grps) == 1:
         out.append(f"O‘quvchilar shu havola orqali yoki botga start bosib ro‘yxatdan o‘tadi:\n{app.link(grps[0])}")
+    if texts := app.db.always("m"):
+        out.append(f"Matnlar ham doim ochiq: o‘quvchi kamida {g.enough(texts[0])} ta to‘g‘ri javob bersa, keyingi matn chiqadi.")
     out.append("Milliy sertifikat va MS namunasini o‘zingiz ochasiz: <b>📝 Testlar</b> → bo‘lim → test → muddat → guruh. "
                "Bir nechtasini birdan ochish uchun «☑️ Bir nechtasini tanlash»ni bosing.")
     return "\n\n".join(out)
@@ -227,6 +229,8 @@ async def submit(m: Message, d, app: App):
     async def refuse(text):
         await m.answer(text, reply_markup=app.menu(uid))
 
+    if test and test["body"]:        # matnli test titulda emas, tugmalar bilan ishlanadi
+        return await refuse(app.pending_text(st))
     if not item:
         if test and test["exam"] and app.db.sub(test["id"], st["id"]):
             return await refuse("Siz bu testni topshirgansiz. Milliy sertifikat testi bir marta topshiriladi.")

@@ -12,7 +12,8 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 1. Bir marta `/kalit ...` xabarini botga yuborasiz: `testlar/` dagi tayyor testlar yuklanadi, guruh bo‘lmasa bittasi o‘zi yaratiladi. Testlar hali hech kimga ko‘rinmaydi.
 2. O‘quvchi botga start bosib, bir marta telefon raqamini yuboradi, ism-familiyasini yozadi va guruhini tanlaydi (guruh bitta bo‘lsa yoki guruh havolasi bilan kirsa, tanlash so‘ralmaydi). Guruhni keyin faqat ustoz o‘zgartiradi: Guruhlar → O‘quvchilar → ism → «🔀 Boshqa guruhga o‘tkazish».
 3. **Dars testlari** doim ochiq va muddatsiz: o‘quvchi 81% olsa, keyingi dars testi o‘zi chiqadi, 1- va 2-daraja alohida navbat. Kim qaysi darsda: **👥 Guruhlar** → guruh → «📝 Shu guruh testlari va natijalari» → «📘 Dars testlari natijalari». «📣 O‘quvchilarga testlarini yuborish» (Testlar → Dars testlari) hammaga hozirgi testlari va yangi tugmalarini yuboradi.
-4. **Milliy sertifikat testi va MS namunasi**ni ustoz ochadi: **📝 Testlar** → bo‘lim → test → muddat → guruh → «🚀 Ochish». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
+4. **📖 Matnlar** (ilmiy va badiiy) ham doim ochiq, har turi alohida navbatda. Matn va 5 ta savol botning o‘zida chiqadi, o‘quvchi javobni tugmalar bilan belgilaydi; kamida 4 tasi to‘g‘ri bo‘lsa, keyingi matn ochiladi, aks holda 1 soatdan keyin qayta ishlaydi. Matnlar `.json` fayl qilib botga yuboriladi, xuddi shu nomli matn bo‘lsa yangilanadi. Repoga qo‘yilmaydi. Natijalar: guruh → «📝 Shu guruh testlari» → «📖 Matnlar natijalari».
+5. **Milliy sertifikat testi va MS namunasi**ni ustoz ochadi: **📝 Testlar** → bo‘lim → test → muddat → guruh → «🚀 Ochish». Muddat tugagach hisobot (rasm va matn) o‘zi keladi.
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
@@ -30,6 +31,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - To‘g‘ri javoblar MS namunasida test hamma guruhda yakunlangan va hamma 81% olgandagina, sertifikatda hamma guruh tugatgach ko‘rsatiladi. Dars testlarida ko‘rsatilmaydi: ular boshqalarga ochiq turadi.
 - Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘sha daraja chiqadi.
 - Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
+- Matnli test: `{"title": "1-ilmiy matn", "types": "4*5", "keys": [...], "topics": [[1, 1, "Perifraz"]], "body": {"nom", "muallif", "matn": [["1", "..."]], "jadval": {"sarlavha", "qatorlar"} yoki null, "lugat", "savollar": [["savol", [4 variant]]]}}` yoki shularning ro‘yxati. Nomdagi raqam navbatni, qolgani turini bildiradi: «1-g‘azal» ham bo‘ladi. O‘tish chegarasi `need` (`bot/grading.py`).
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
 - `m`: moslashtirish savoli, titulda bitta quti ichida 33, 34, 35 (A–F). `m*100` = 100 ta savol, 300 ta javob, har javob bir ball; mavzu oralig‘i savol raqamida (1–100). `6*300` va har uch qatorga «N-savol (33, 34, 35): mavzu» yozilgan fayl o‘zi shunga aylantiriladi.
@@ -39,7 +41,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
 
 ## Tuzilishi
-`bot/progress.py` hisobot bo‘limi, `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
+`bot/progress.py` hisobot bo‘limi, `bot/matn.py` matnli testlar, `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.
 
 Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
 

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
   level INTEGER NOT NULL DEFAULT 0,   -- 0: darajasiz; 1, 2: bir nomli darsning darajalari
+  body TEXT,                          -- matnli test: matn va savollar (JSON), bot o‘zi ko‘rsatadi
   exam INTEGER NOT NULL DEFAULT 0);   -- 1: milliy sertifikat testi (bir urinish, Rasch, 81% qoidasi yo‘q)
 -- test qaysi guruhga ochilgan; due = NULL bo‘lsa muddatsiz
 CREATE TABLE IF NOT EXISTS opens(
@@ -42,6 +43,9 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
 
+COLS = "id, title, types, keys, topics, created, level, exam, body IS NOT NULL AS body"     # matnning o‘zi faqat body() orqali olinadi
+
+
 class DB:
     def __init__(self, path):
         self.c = sqlite3.connect(path, isolation_level=None)
@@ -53,7 +57,7 @@ class DB:
         for table, col, kind in (("groups", "active", "INTEGER NOT NULL DEFAULT 1"), ("tests", "level", "INTEGER NOT NULL DEFAULT 0"), ("students", "level", "INTEGER NOT NULL DEFAULT 0"),
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
-                                 ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"),
+                                 ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"), ("tests", "body", "TEXT"),
                                  ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
@@ -159,10 +163,19 @@ class DB:
             c.close()
 
     # ---- testlar
-    def add_test(self, title, types, keys, topics, level=0, exam=False):
-        return self.x("INSERT INTO tests(title,types,keys,topics,created,level,exam) VALUES(?,?,?,?,?,?,?)",
+    def add_test(self, title, types, keys, topics, level=0, exam=False, body=None):
+        return self.x("INSERT INTO tests(title,types,keys,topics,created,level,exam,body) VALUES(?,?,?,?,?,?,?,?)",
                       title, json.dumps(types), json.dumps(keys, ensure_ascii=False),
-                      json.dumps(topics, ensure_ascii=False), time.time(), level, int(exam)).lastrowid
+                      json.dumps(topics, ensure_ascii=False), time.time(), level, int(exam),
+                      json.dumps(body, ensure_ascii=False) if body else None).lastrowid
+
+    def body(self, tid) -> dict:
+        return json.loads(self.one("SELECT body FROM tests WHERE id=?", tid)["body"])
+
+    def set_body(self, tid, types, keys, topics, body):
+        """Matnli testning yangi nusxasi; topshirilgan javoblar yangi kalitda qayta hisoblanadi."""
+        self.x("UPDATE tests SET types=?, keys=?, topics=?, body=? WHERE id=?", *(json.dumps(v, ensure_ascii=False) for v in (types, keys, topics, body)), tid)
+        self.recount(tid)
 
     def set_keys(self, tid, keys) -> int:
         """Kalitni almashtiradi va hamma urinishni qayta hisoblaydi. Natijasi o‘zgargan o‘quvchilar soni qaytadi."""
@@ -196,18 +209,18 @@ class DB:
         return changed
 
     def test(self, tid):
-        r = self.one("SELECT * FROM tests WHERE id=?", tid)
+        r = self.one(f"SELECT {COLS} FROM tests WHERE id=?", tid)
         return self._test(r) if r else None
 
     def tests(self):
-        return [self._test(r) for r in self.all("SELECT * FROM tests ORDER BY id DESC")]
+        return [self._test(r) for r in self.all(f"SELECT {COLS} FROM tests ORDER BY id DESC")]
 
     def levels(self, tid):
         """Shu darsning barcha darajalari (darajasiz test bo‘lsa, faqat o‘zi)."""
         t = self.test(tid)
         if not t or not t["level"]:
             return [t] if t else []
-        return [self._test(r) for r in self.all("SELECT * FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
+        return [self._test(r) for r in self.all(f"SELECT {COLS} FROM tests WHERE title=? AND level>0 ORDER BY level", t["title"])]
 
     @staticmethod
     def before(t, st) -> bool:
@@ -233,8 +246,8 @@ class DB:
     # Dars testlari doim ochiq, ular opens jadvaliga bog‘liq emas (eski yozuvlari hisobga olinmaydi).
     def opens(self, gid=0, tid=0):
         """Ustoz ochgan testlar (sertifikat va MS namunasi): guruh yoki test bo‘yicha."""
-        return [o for o in self.all("SELECT o.*, t.title, t.level, t.exam FROM opens o JOIN tests t ON t.id=o.test_id "
-                                    "WHERE (?=0 OR o.group_id=?) AND (?=0 OR o.test_id=?)", gid, gid, tid, tid) if g.section(o) != "d"]
+        return [o for o in self.all("SELECT o.*, t.title, t.level, t.exam, t.body IS NOT NULL AS body FROM opens o JOIN tests t ON t.id=o.test_id "
+                                    "WHERE (?=0 OR o.group_id=?) AND (?=0 OR o.test_id=?)", gid, gid, tid, tid) if not g.line(o)]
 
     def open_(self, tid, gid):
         return next(iter(self.opens(gid, tid)), None)
@@ -261,7 +274,7 @@ class DB:
 
     def passed(self, t, sid) -> bool:
         b = self.best(t, sid)
-        return bool(b) and bool(t["exam"] or b[1] >= g.PASS)
+        return bool(b) and bool(t["exam"] or b[1] >= g.need(t))
 
     def attempts(self, tid, sid):
         return [{**dict(r), "topics": json.loads(r["topics"])}
@@ -273,30 +286,35 @@ class DB:
 
     def lessons(self):
         """Dars testlari, dars va daraja tartibida."""
-        return sorted((t for t in self.tests() if g.section(t) == "d"), key=lambda t: (g.order(t["title"]), t["level"], t["id"]))
+        return self.always("d")
+
+    def always(self, secs="dm"):
+        """Doim ochiq testlar navbat tartibida: darslar, keyin matnlar."""
+        return sorted((t for t in self.tests() if g.section(t) in secs), key=lambda t: (
+            ("m", g.order(t["title"])[2], t["id"]) if t["body"] else ("d", g.order(t["title"]), t["level"], t["id"])))
 
     def agenda(self, st, now) -> list[dict]:
         """O‘quvchi hozir ishlay oladigan testlar; again — qayta yuborish ochiladigan vaqt.
         Dars testlari doim ochiq va muddatsiz: har darajaning o‘z navbati bor, undan 81% olinmagan birinchi dars chiqadi.
         Qolganini ustoz guruhga ochadi: navbatsiz, muddatigacha. MS namunasi 81% olinguncha, sertifikat bir marta."""
         out, busy = [], set()
-        for t in self.lessons():
-            if t["level"] in busy or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
+        for t in self.always():
+            if g.line(t) in busy or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
                 continue
-            busy.add(t["level"])
+            busy.add(g.line(t))
             out.append((t, None))
         for o in sorted(self.opens(st["group_id"]), key=lambda o: (g.order(o["title"]), o["test_id"])):
             t, end = self.test(o["test_id"]), o["due"] or o["closed_at"]    # muddatgacha yuborilib, kechikib yetgan javob ham o‘tadi
             if not (end and end <= now or self.passed(t, st["id"])):
                 out.append((t, o["due"]))
-        return [{"test_id": t["id"], "title": t["title"], "level": t["level"], "exam": t["exam"], "due": due,
+        return [{"test_id": t["id"], "title": t["title"], "level": t["level"], "exam": t["exam"], "body": t["body"], "due": due,
                  "again": self.retry_at(t["id"], st["id"]), "pct": b[1] if (b := self.best(t, st["id"])) else None} for t, due in out]
 
     def locked(self, t, st):
-        """Dars testining navbati kelmagan bo‘lsa, uni to‘sib turgan dars; aks holda None."""
-        if g.section(t) != "d" or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
+        """Doim ochiq testning navbati kelmagan bo‘lsa, uni to‘sib turgan test; aks holda None."""
+        if not g.line(t) or self.before(t, st) or not self.applies(t, st) or self.passed(t, st["id"]):
             return None
-        now = next(x for x in self.lessons() if x["level"] == t["level"] and not self.before(x, st) and not self.passed(x, st["id"]))
+        now = next(x for x in self.always() if g.line(x) == g.line(t) and not self.before(x, st) and not self.passed(x, st["id"]))
         return None if now["id"] == t["id"] else now
 
     def progress(self, st) -> list[tuple[int, int, int]]:
@@ -305,10 +323,16 @@ class DB:
         return [(lv, sum(self.passed(t, st["id"]) for t in ts if t["level"] == lv), sum(t["level"] == lv for t in ts))
                 for lv in sorted({t["level"] for t in ts}, key=lambda n: n or 9)]
 
+    def texts(self, st) -> list[tuple[str, int, int]]:
+        """Matnlar bo‘yicha yo‘li: [(turi, o‘tgani, hammasi)]"""
+        ts = self.always("m")
+        return [(w, sum(self.passed(t, st["id"]) for t in ts if g.word(t["title"]) == w), sum(g.word(t["title"]) == w for t in ts))
+                for w in dict.fromkeys(g.word(t["title"]) for t in ts)]
+
     def passed_count(self, tid, gid=0) -> int:
-        """Testdan 81% olgan o‘quvchilar soni."""
+        """Testdan yetarli foiz olgan o‘quvchilar soni."""
         return self.one("SELECT COUNT(DISTINCT s.id) n FROM attempts a JOIN students s ON s.id=a.student_id WHERE a.test_id=? AND a.pct>=? "
-                        "AND s.active=1 AND (?=0 OR s.group_id=?)", tid, g.PASS, gid, gid)["n"]
+                        "AND s.active=1 AND (?=0 OR s.group_id=?)", tid, g.need(self.test(tid)), gid, gid)["n"]
 
     # ---- javoblar
     def sub(self, tid, sid):

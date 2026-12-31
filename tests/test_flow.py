@@ -84,8 +84,8 @@ class Env:
 
 
 def ENVDP(app):
-    from bot import admin, student
-    for r in (admin.r, student.r):
+    from bot import admin, matn, student
+    for r in (matn.r, admin.r, student.r):
         r._parent_router = None
     return dispatcher(app)
 
@@ -345,6 +345,90 @@ def test_student_who_joins_later_starts_from_chosen_lesson(tmp_path):
     run(go())
 
 
+def reading_test(n, kind="ilmiy", keys="ABCDA", **kw):
+    return {"title": f"{n}-{kind} matn", "types": "4*5", "keys": list(keys), "topics": [[1, 2, "Perifraz"], [3, 5, "Xulosa"]],
+            "body": {"nom": f"NOM <{n}>", "muallif": "", "matn": [["1", "Birinchi **qalin** qism"], ["2", "Ikkinchi"]], "lugat": "so‘z – ma’no",
+                     "jadval": {"sarlavha": "J", "qatorlar": [["Yil", "2020", "2021"], ["Ulush", "1 %", "2 %"]]},
+                     "savollar": [[f"Savol {i}?", ["bir", "ikki", "uch", "to‘rt"]] for i in range(1, 6)]}, **kw}
+
+
+def test_reading_texts(tmp_path, monkeypatch):
+    """Matnlar: doim ochiq, har turi o‘z navbatida; 5 tadan 4 ta to‘g‘ri bo‘lsa, keyingisi chiqadi."""
+    monkeypatch.setattr(g, "RETRY_WAIT", 3600)
+
+    async def go():
+        from bot import progress
+        env = Env(tmp_path)
+        await setup(env)
+        plain = lambda ms, uid: [b.text for r in [m for m in ms if getattr(m, "chat_id", 0) == uid][-1].reply_markup.keyboard for b in r]  # noqa: E731
+        inline = lambda ms: [m for m in ms if getattr(m, "reply_markup", None) and m.reply_markup.inline_keyboard][-1].reply_markup.inline_keyboard  # noqa: E731
+        await env.say(ADMIN, data=TEST)
+
+        async def upload(items):
+            env.s.file = json.dumps(items).encode()
+            m = env.msg(ADMIN).model_copy(update={"document": Document(file_id="f", file_unique_id="f", file_name="t.json")})
+            return await env.feed(Update(update_id=env.n, message=m))
+
+        items = [reading_test(n, k) for k in ("ilmiy", "badiiy") for n in (1, 2, 10)]
+        out = await upload([*items, reading_test(3, keys="ABC"), reading_test(3, body={**items[0]["body"], "savollar": []})])
+        assert "<b>6</b> ta matn" in text(out) and "Qo‘shilmadi: 2" in text(out) and text(out, ADMIN).count("Qo‘shildi") == 1
+        assert text(out, 10).count("Yangi matn") == 1 and plain(out, 10)[1:3] == ["📖 1-ilmiy matn", "📖 1-badiiy matn"]
+        ids = {t["title"]: t["id"] for t in env.db.tests()}
+        i1, i2, b1 = ids["1-ilmiy matn"], ids["2-ilmiy matn"], ids["1-badiiy matn"]
+        # matn, jadval, lug‘at, savollar va javob tugmalari; kalit hech qayerda yo‘q
+        out = await env.say(10, "📖 1-ilmiy matn")
+        assert "NOM &lt;1&gt;" in text(out) and "<b>qalin</b>" in text(out) and "Ulush</b>: 2020 – 1 %; 2021 – 2 %" in text(out)
+        assert "Savol 5?" in text(out) and "Lug‘at" in text(out) and [len(r) for r in inline(out)] == [4] * 5 + [1]
+        assert "Belgilanmagan savol: 1, 2" in str(await env.tap(10, f"qs:{i1}")) and not env.db.sub(i1, 1)
+        # navbati kelmagan matn tugmasi va savoli ishlamaydi
+        assert "Savol" not in text(await env.say(10, "📖 2-ilmiy matn")) and "tugagan" in str(await env.tap(10, f"qa:{i2}:1:A"))
+        # 3/5: o‘tmadi, bir soat kutadi, kalit va xato raqami aytilmaydi
+        for i, l in enumerate("ABCBB", 1):
+            out = await env.tap(10, f"qa:{i1}:{i}:{l}")
+        assert inline(out)[0][0].text == "✅ 1A" and inline(out)[-1][0].text == "📨 Yuborish (5/5)"
+        out = await env.tap(10, f"qs:{i1}")
+        assert "3/5 to‘g‘ri" in text(out) and "kamida 4 ta" in text(out) and "Xato savollar" not in text(out)
+        assert plain(out, 10)[1:3] == ["🔁 1-ilmiy matn", "📖 1-badiiy matn"]
+        out = await env.say(10, "🔁 1-ilmiy matn")
+        assert "Birinchi" in text(out) and "dan keyin ochiladi" in text(out) and not [m for m in out if m.reply_markup and m.reply_markup.inline_keyboard]
+        for i, l in enumerate("ABCDB", 1):
+            await env.tap(10, f"qa:{i1}:{i}:{l}")
+        assert "dan keyin ochiladi" in str(await env.tap(10, f"qs:{i1}")) and env.db.history(i1, 1) == [60]
+        env.db.x("UPDATE attempts SET at=at-3700")
+        out = await env.tap(10, f"qs:{i1}")
+        assert "4/5 to‘g‘ri" in text(out) and "Xato savollar: 5" in text(out) and plain(out, 10)[1:3] == ["📖 1-badiiy matn", "📖 2-ilmiy matn"]
+        assert "tugagan" in str(await env.tap(10, f"qs:{i1}")) and env.db.history(i1, 1) == [60, 80]
+        # ikkinchi tur va boshqa o‘quvchi alohida; dars testi ham o‘z navbatida
+        for i, l in enumerate("ABCDA", 1):
+            await env.tap(10, f"qa:{b1}:{i}:{l}")
+        assert plain(await env.tap(10, f"qs:{b1}"), 10)[1:3] == ["📖 2-ilmiy matn", "📖 2-badiiy matn"]
+        assert plain(await env.say(11, "🔄 Yangilash"), 11)[1:3] == ["📖 1-ilmiy matn", "📖 1-badiiy matn"]
+        assert "Ochish uchun" in text(await env.say(10, data=ans("A", "B", "C", "D", t=i2))) and not env.db.sub(i2, 1)
+        assert "tugadi" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob", t=1)))
+        # ustoz: bo‘lim, natijalar, sinab ko‘rish (saqlanmaydi), muddat qo‘yilmaydi
+        out = await env.tap(ADMIN, "sec:m")
+        assert "Ilmiy matnlar (3)" in str(out) and "1-ilmiy matn: 1 kishi" in str(await env.tap(ADMIN, "sl:m:0"))
+        assert "Aliyev Vali: ilmiy matn 1/3, badiiy matn 1/3" in text(await env.tap(ADMIN, "tm:1"))
+        assert "80% dan o‘tdi: 1" in text(await env.tap(ADMIN, f"o:{i1}:1"))
+        assert "Savol 1?" in text(await env.tap(ADMIN, f"pv:{i2}"))
+        for i in range(1, 6):
+            await env.tap(ADMIN, f"qa:{i2}:{i}:A")
+        assert "saqlanmadi. To‘g‘ri: 2/5" in text(await env.tap(ADMIN, f"qs:{i2}")) and not env.db.one("SELECT 1 FROM subs WHERE test_id=?", i2)
+        assert "Doim ochiq" in text(await env.tap(ADMIN, f"d:{i2}:1:1")) and not env.db.all("SELECT 1 FROM opens")
+        # hisobot: har turi bitta qator, mavzular foizi hisobga kiradi
+        s = progress.student(env.db, env.db.by_tg(10), 30, env.app.cfg.tz)
+        assert [(i.title, i.pct) for i in s.items] == [("1-dars <testi>", 100), ("Ilmiy matnlar", 80), ("Badiiy matnlar", 100)] and s.texts[0] == ("ilmiy matn", 1, 3)
+        assert "ilmiy matn <b>1/3</b>" in [x.caption for x in await env.tap(ADMIN, "rs:1:30") if type(x).__name__ == "SendPhoto"][0]
+        assert "matn" not in str(await env.tap(ADMIN, "rt:1")) and "matn" not in text(await env.say(10, "📊 Bilim tahlilim"))
+        # tuzatilgan faylni qayta yuborsa, matn yangilanadi, natijalar saqlanadi va qayta hisoblanadi
+        out = await upload([reading_test(1, keys="ABCDB")])
+        assert "Yangilandi: <b>1</b>" in text(out) and not text(out, 10) and env.db.history(i1, 1) == [80, 100]
+        for d in (f"t:{i1}", f"k:{i1}", f"td:{i2}", f"tdd:{i2}", "sl:m:7", "mm:m:0", "tg:1", "s:1", "ru:1", "rg:1:30"):
+            assert await env.tap(ADMIN, d), d
+        await env.tap(ADMIN, "sny")
+    run(go())
+
+
 def test_group_told_when_all_passed_lesson(tmp_path):
     async def go():
         env = Env(tmp_path)
@@ -469,7 +553,7 @@ def test_section_test_due_group(tmp_path):
         await env.say(ADMIN, data={"k": "test", "title": "Moslashtirish", "types": "m*2", "keys": list("ABCDEF"), "topics": []})
         await env.say(ADMIN, data=EXAM)
         out = await env.say(ADMIN, B_TESTS)
-        assert [t for t, _ in kb(out)] == ["📘 Dars testlari (4)", "🎓 Milliy sertifikat testi (1)", "🧩 MS test namunasi (3)"]
+        assert [t for t, _ in kb(out)] == ["📘 Dars testlari (4)", "📖 Matnlar (0)", "🎓 Milliy sertifikat testi (1)", "🧩 MS test namunasi (3)"]
         out = await env.tap(ADMIN, "sec:d")
         assert [t for t, _ in kb(out)][:2] == ["1-daraja", "2-daraja"]
         out = await env.tap(ADMIN, find(out, "2-daraja"))
