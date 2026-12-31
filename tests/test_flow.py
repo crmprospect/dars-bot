@@ -522,6 +522,27 @@ def test_reading_texts(tmp_path, monkeypatch):
     run(go())
 
 
+def test_long_text_list_has_pages(tmp_path):
+    """100 ta g‘azalning hammasi ustoz ro‘yxatida ko‘rinadi, orqaga qaytganda o‘sha sahifa ochiladi."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        body = {"nom": "Navoiy", "muallif": "", "matn": [["1", "a\nb"]], "jadval": None, "lugat": "", "savollar": [["Savol", ["a", "b", "c", "d"]]] * 5}
+        for n in range(1, 105):
+            env.db.add_test(f"{n}-g‘azal", ["4"] * 5, ["A"] * 5, [], body=body)
+        assert "(104)" in str(await env.tap(ADMIN, "sec:m"))
+        seen = set()
+        for page in range(3):
+            kb = [b for r in (await env.tap(ADMIN, f"sl:m:0:{page}"))[-1].reply_markup.inline_keyboard for b in r]
+            assert len(kb) <= 60 and [b.text.lstrip("• ") for b in kb[:3]] == ["1–50", "51–100", "101–104"]
+            seen |= {b.callback_data for b in kb if b.callback_data.startswith("t:")}
+        assert len(seen) == 104
+        tid = next(t["id"] for t in env.db.tests() if t["title"] == "97-g‘azal")
+        assert "sl:m:0:1" in str(await env.tap(ADMIN, f"t:{tid}"))
+        assert "1-g‘azal" in str(await env.tap(ADMIN, "sl:m:0")) and "104-g‘azal" in str(await env.tap(ADMIN, "sl:m:0:9"))
+    run(go())
+
+
 def test_group_told_when_all_passed_lesson(tmp_path):
     async def go():
         env = Env(tmp_path)

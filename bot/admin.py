@@ -314,16 +314,23 @@ def text_kinds(app) -> list[str]:
     return list(dict.fromkeys(g.word(t["title"]) for t in app.db.always("m")))
 
 
-def texts_view(app, k=None):
-    """Matn turlari; k berilsa, shu turdagi matnlar."""
+PAGE = 50                   # bir xabarda shuncha matn: Telegram 100 tadan ortiq tugmani qabul qilmaydi
+
+
+def texts_view(app, k=None, page=0):
+    """Matn turlari; k berilsa, shu turdagi matnlar, sahifalab."""
     kinds, ts = text_kinds(app), app.db.always("m")
     if not kinds:
         return f"<b>{SECTIONS['m']}</b>\nHali matn yo‘q. Matnlar faylini (.json) shu yerga yuborsangiz, qo‘shiladi.", ikb([("⬅️ Bo‘limlar", "tl")])
     if k is None or k >= len(kinds):
         return f"<b>{SECTIONS['m']}</b>\n{ALWAYS_M}\n\nTurini tanlang:", ikb(
             *[[(f"{w[0].upper()}{w[1:]}lar ({sum(g.word(t['title']) == w for t in ts)})", f"sl:m:{i}")] for i, w in enumerate(kinds)], SEND, [("⬅️ Bo‘limlar", "tl")])
-    rows = [(f"{(x := overall(app, t['id']))[0]} {t['title']}: {x[1]}", f"t:{t['id']}") for t in ts if g.word(t["title"]) == kinds[k]][:90]
-    return f"<b>{SECTIONS['m']}</b>\n{ALWAYS_M}\nMatnni tanlang:", ikb(*[[x] for x in rows], [("⬅️ Orqaga", "sec:m")])
+    mine = [t for t in ts if g.word(t["title"]) == kinds[k]]
+    n = -(-len(mine) // PAGE)
+    page = min(page, n - 1)
+    rows = [(f"{(x := overall(app, t['id']))[0]} {t['title']}: {x[1]}", f"t:{t['id']}") for t in mine[page * PAGE:(page + 1) * PAGE]]
+    turn = [(f"{'• ' if i == page else ''}{i * PAGE + 1}–{min((i + 1) * PAGE, len(mine))}", f"sl:m:{k}:{i}") for i in range(n)] if n > 1 else []
+    return f"<b>{SECTIONS['m']}</b>\n{ALWAYS_M}\nMatnni tanlang:", ikb(turn, *[[x] for x in rows], turn, [("⬅️ Orqaga", "sec:m")])
 
 
 def section_view(app, sec):
@@ -351,14 +358,16 @@ def overall(app, tid):
 
 def back_of(app, t):
     if t["body"]:
-        return f"sl:m:{text_kinds(app).index(g.word(t['title']))}"
+        w = g.word(t["title"])
+        at = [x["id"] for x in app.db.always("m") if g.word(x["title"]) == w].index(t["id"])
+        return f"sl:m:{text_kinds(app).index(w)}:{at // PAGE}"
     return f"sl:{g.section(t)}:{t['level']}" if g.section(t) == "d" else f"sec:{g.section(t)}"
 
 
-def list_view(app, sec, level, picked=None):
+def list_view(app, sec, level, picked=None, page=0):
     """Bo‘limdagi testlar; picked — bir nechtasi belgilanayotgan bo‘lsa, tanlanganlar."""
     if sec == "m":
-        return texts_view(app, level)
+        return texts_view(app, level, page)
     ts, rows = section_tests(app, sec, level if sec == "d" else None)[:80], []
     for t in ts:
         nm = t["title"].removesuffix(" testi")
@@ -619,7 +628,8 @@ async def c_section(c: CallbackQuery, app: App):
 
 @r.callback_query(F.data.startswith("sl:"))
 async def c_list(c: CallbackQuery, app: App):
-    await show(c, *list_view(app, *parts(c)))
+    sec, level, *page = parts(c)
+    await show(c, *list_view(app, sec, level, page=page[0] if page else 0))
 
 
 @r.callback_query(F.data.startswith(("mm:", "mx:")))
