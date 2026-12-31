@@ -16,7 +16,7 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "8"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "9"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT = "📊 Hisobot"
 BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
@@ -83,7 +83,7 @@ class App:
     def test_url(self, test, student):
         return self.cfg.web_url + "index.html?" + urlencode({
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
-            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, **({"x": 1} if test["exam"] else {}),
+            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, "m": g.PASS, **({"x": 1} if test["exam"] else {}),
             **({"r": int(at)} if student and not test["exam"] and (at := self.db.retry_at(test["id"], student["id"])) > time.time() else {})})
 
     def menu(self, tg_id, lesson=None):

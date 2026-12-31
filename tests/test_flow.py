@@ -198,7 +198,7 @@ def test_all_submitted_closes_and_key_hidden(tmp_path):
         await env.say(10, data=ans("A", "B", "F", "Mehrob"))
         await env.say(11, data=ans("A", "B", "F", "Mehrob"))
         assert "hamma" not in text(await env.say(13, data=ans("B", "B", "F", "x")), ADMIN)
-        assert "hamma 90% dan o‘tdi" in text(await env.say(13, data=ans("A", "B", "F", "Mehrob")), ADMIN)
+        assert "hamma 81% dan o‘tdi" in text(await env.say(13, data=ans("A", "B", "F", "Mehrob")), ADMIN)
     run(go())
 
 
@@ -342,7 +342,7 @@ def test_many_lessons_and_debt(tmp_path):
         out = await env.say(ADMIN, "28.02 20:00")
         assert "1-dars: 28.02" in str(out[0].reply_markup) and len([m for m in out if m.chat_id == 10]) == 1
         assert buttons(out, 10) == ["✍️ 1-dars testi", "✍️ 2-dars testi", "✍️ 10-dars testi"] and not env.db.open_(d1, 2)
-        # 2-darsdan 90% olmadi: 1- va 2-dars ochiq, 10-dars yopiq; Malikaga ta’sir qilmaydi
+        # 2-darsdan 81% olmadi: 1- va 2-dars ochiq, 10-dars yopiq; Malikaga ta’sir qilmaydi
         out = await env.say(10, data=ans(*bad, t=d2))
         assert "Diqqat" in text(out) and buttons(out, 10) == ["✍️ 1-dars testi", "🔁 Qayta: 2-dars testi"]
         assert "Avval «2-dars testi»" in text(await env.say(10, data=ans(*good, t=d10)))
@@ -521,6 +521,14 @@ def test_daily_backup(tmp_path):
         assert len(list((tmp_path / "zaxira").glob("dars-*.db"))) == 14 and f.exists()
         assert not [m for m in await env.say(10, "/zaxira") if type(m).__name__ == "SendDocument"]
     run(go())
+
+
+def test_pass_mark():
+    t = {"types": ["4"] * 100, "keys": ["A"] * 100, "topics": []}
+    r = lambda n: g.result(t, ["A"] * n + ["B"] * (100 - n))  # noqa: E731
+    assert g.PASS == 81 and r(81) >= g.PASS > r(80)
+    t30 = {"types": ["4"] * 30, "keys": ["A"] * 30, "topics": []}
+    assert g.result(t30, ["A"] * 25 + ["B"] * 5) >= g.PASS > g.result(t30, ["A"] * 24 + ["B"] * 6)
 
 
 def test_retry_waits_an_hour(tmp_path, monkeypatch):
@@ -722,7 +730,7 @@ def exam_ans(right, t=1):
 
 
 def test_exam_all_groups_rasch(tmp_path):
-    """Milliy sertifikat: hamma guruhga birdan, bir urinish, 90% qoidasi yo‘q, natija hamma tugagach."""
+    """Milliy sertifikat: hamma guruhga birdan, bir urinish, 81% qoidasi yo‘q, natija hamma tugagach."""
     async def go():
         env = Env(tmp_path)
         await setup(env, "11-A", "11-B")

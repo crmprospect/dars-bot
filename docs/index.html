@@ -21,7 +21,7 @@
 <dialog id="dlg">
   <h2>Javoblarni yuborasizmi?</h2>
   <p id="left"></p>
-  <p id="rule">Natija 90% dan past bo‘lsa, testni qayta ishlaysiz.</p>
+  <p id="rule">Natija 81% dan past bo‘lsa, testni qayta ishlaysiz.</p>
   <p class="err" id="err" role="alert"></p>
   <div class="acts"><button class="alt" id="no">Qaytish</button><button class="go" id="yes">Yuborish</button></div>
 </dialog>
@@ -37,6 +37,7 @@ let a = [];
 try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
 a = types.map((t, i) => typeof a[i] === "string" ? a[i].toUpperCase() : "");
 $("title").textContent = p.get("n") || "Javoblar varaqasi";
+if (+p.get("m")) $("rule").textContent = `Natija ${+p.get("m")}% dan past bo‘lsa, testni qayta ishlaysiz.`;
 if (p.get("x")) $("rule").textContent = "Bu test bir marta topshiriladi. Yuborgandan keyin javobni o‘zgartirib bo‘lmaydi.";
 const again = +p.get("r") || 0, wait = () => { const s = again - Date.now() / 1000; return s > 0 && s < 4000 ? Math.ceil(s / 60) : 0; };    // qayta urinishgacha daqiqa
 if (wait()) { $("wait").hidden = false; $("wait").textContent = `Qayta yuborish ${wait()} daqiqadan keyin ochiladi. Hozir javoblarni belgilab turishingiz mumkin, ular saqlanadi.`; }

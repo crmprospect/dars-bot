@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
   level INTEGER NOT NULL DEFAULT 0,   -- 0: darajasiz; 1, 2: bir nomli darsning darajalari
-  exam INTEGER NOT NULL DEFAULT 0);   -- 1: milliy sertifikat testi (bir urinish, Rasch, 90% qoidasi yo‘q)
+  exam INTEGER NOT NULL DEFAULT 0);   -- 1: milliy sertifikat testi (bir urinish, Rasch, 81% qoidasi yo‘q)
 -- test qaysi guruhga ochilgan; due = NULL bo‘lsa muddatsiz
 CREATE TABLE IF NOT EXISTS opens(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
@@ -259,7 +259,7 @@ class DB:
         return [a["pct"] for a in self.attempts(tid, sid)]
 
     def agenda(self, st, now):
-        """(o‘quvchi hozir ishlay oladigan testlar, qarzlar). Testlar dars va daraja tartibida ko‘riladi: 90% olinmagan
+        """(o‘quvchi hozir ishlay oladigan testlar, qarzlar). Testlar dars va daraja tartibida ko‘riladi: 81% olinmagan
         yoki muddatida topshirilmagan birinchi test qarz bo‘ladi, o‘sha qatordagi (darslar yoki savollar)
         keyingi testlar shu o‘quvchiga ochilmaydi."""
         rows = self.all("SELECT o.*, t.title, t.level FROM opens o JOIN tests t ON t.id=o.test_id WHERE o.group_id=?",

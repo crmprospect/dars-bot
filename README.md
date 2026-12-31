@@ -21,10 +21,10 @@ Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saql
 Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi, ochishni ustoz qiladi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
 
 ## Qoidalar
-- O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 90% olinmaguncha aytilmaydi.
-- Natija 90% dan past bo‘lsa (`PASS`, `bot/grading.py`), test qayta ishlanadi, muddat tugagan bo‘lsa ham titul ochiq turadi. Eng yaxshi natija hisobga olinadi.
+- O‘quvchi yuborgan zahoti natija va mavzular bo‘yicha bilim tahlilini oladi. Xato savol raqamlari 81% olinmaguncha aytilmaydi.
+- Natija 81% dan past bo‘lsa (`PASS`, `bot/grading.py`), test qayta ishlanadi, muddat tugagan bo‘lsa ham titul ochiq turadi. Eng yaxshi natija hisobga olinadi.
 - Qayta urinishlar orasida kamida 1 soat o‘tadi (`RETRY_WAIT`, `bot/grading.py`): foizga qarab ketma-ket taxmin qilib bo‘lmaydi. Erta yuborilgani urinish hisoblanmaydi, javoblar titulda qoladi.
-- 90% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. «N-savol» testlari alohida qator, o‘z ichida shu qoida ishlaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
+- 81% olinmagan yoki muddatida topshirilmagan birinchi dars qarz bo‘ladi: undan keyingi raqamli darslar shu o‘quvchiga ochilmaydi. «N-savol» testlari alohida qator, o‘z ichida shu qoida ishlaydi. O‘quvchi qo‘shilishidan oldin tugagan dars qarz emas. «↩️ Ochishni bekor qilish» darsni guruhdan qaytarib oladi.
 - To‘g‘ri javoblar test hamma guruhda yakunlangan va hech kimda qayta ishlash qolmagandagina ko‘rsatiladi.
 - Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. Ustoz ochayotganda darajani tanlaydi, o‘quvchi faqat ochilganini ko‘radi. Ikkalasi ochilsa, avval 1-daraja, keyin 2-daraja ishlanadi; «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘shasi chiqadi.
 - Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
@@ -43,6 +43,6 @@ Sinov: `pip install -r requirements.txt pytest && python -m pytest -q`
 
 ## Milliy sertifikat testi
 - «➕ Yangi test»da turi «Milliy sertifikat testi» qilib tanlanadi: 1–32 A–D, 33–35 A–F, 36–39 bitta yozma javob, 40–44 a va b javob (49 ta javob). Esse kirmaydi.
-- Hamma guruhga birdan ochiladi, bir marta topshiriladi, 90% qoidasi va qarz qo‘llanmaydi.
+- Hamma guruhga birdan ochiladi, bir marta topshiriladi, 81% qoidasi va qarz qo‘llanmaydi.
 - Oxirgi guruh tugagach hamma qatnashchi birga Rasch modelida, JMLE usulida hisoblanadi (`bot/rasch.py`): T = 50 + 10·(θ − o‘rtacha)/standart og‘ish, 0–75. A+ 70, A 65, B+ 60, B 55, C+ 50, C 46.
 - Hisobot (`bot/exam.py`): ballar jadvali, savollar qiyinligi, darajalar soni, guruhlar o‘rtachasi, KR-20.

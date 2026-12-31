@@ -127,7 +127,7 @@ def _f(size, bold=False):
 
 
 def _color(p):
-    return GREEN if p >= 80 else AMBER if p >= g.WEAK else RED
+    return GREEN if p >= g.PASS else AMBER if p >= g.WEAK else RED
 
 
 def _wrap(d, s, font, width, lines):

@@ -8,7 +8,7 @@ import unicodedata
 
 LETTERS = {"4": "ABCD", "6": "ABCDEF", "m": "ABCDEF"}
 PARTS = {"p": ("a", "b"), "m": (" (33)", " (34)", " (35)")}      # bitta savol ichidagi qatorlar
-PASS = 90          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
+PASS = 81          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
 RETRY_WAIT = 3600   # qayta urinishlar orasidagi eng kam vaqt, soniya: foizga qarab taxmin qilib bo‘lmasin
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
 MAX_Q = 400
@@ -104,7 +104,7 @@ def marks(test, answers) -> list[bool]:
 
 
 def pct(a, b) -> int:
-    return int(100 * a // b) if b else 0       # pastga yaxlitlanadi: 89,9% hali 90% emas
+    return int(100 * a // b) if b else 0       # pastga yaxlitlanadi: 80,9% hali 81% emas
 
 
 def by_topic(test, m) -> list[tuple[str, int]]:
