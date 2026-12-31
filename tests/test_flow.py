@@ -12,7 +12,7 @@ from aiogram.client.session.base import BaseSession
 from aiogram.types import CallbackQuery, Chat, Contact, Document, File, Message, Update, User, WebAppData
 
 from bot import grading as g
-from bot import report
+from bot import progress, report
 from bot.app import B_GROUPS, B_REPORT, B_TESTS, App
 from bot.config import Config
 from bot.db import DB
@@ -90,8 +90,13 @@ def ENVDP(app):
     return dispatcher(app)
 
 
+def words(m):
+    """Xabar matni; rasmda — izohi."""
+    return getattr(m, "caption" if type(m).__name__ == "SendPhoto" else "text", None)
+
+
 def text(ms, uid=None):
-    return "\n".join(m.text for m in ms if getattr(m, "text", None) and (uid is None or getattr(m, "chat_id", None) == uid))
+    return "\n".join(words(m) for m in ms if words(m) and (uid is None or getattr(m, "chat_id", None) == uid))
 
 
 def buttons(ms, uid):
@@ -152,11 +157,12 @@ def test_full_flow(tmp_path):
         assert "23:59" in text(out, 11) and not text(out, 10)
         out = await env.say(11, data=ans("A", "", "C", "boshqa"))
         assert "1/4" in text(out) and "Belgilanmagan javoblar: 1" in text(out)
-        assert "Diqqat" in text(out) and "keyingi" not in text(out) and "Fonetika (1–2-savollar): <b>50%</b>" in text(out)
+        assert "Diqqat" in text(out) and "keyingi" not in text(out)
+        assert type(out[0]).__name__ == "SendPhoto" and env.db.attempts(1, 2)[-1]["topics"][0] == ["Fonetika", 50]     # tahlil rasmda
         assert buttons(out, 11) == ["🔁 Qayta: 1-savol <testi>"]
         # yomonroq urinish natijani tushirmaydi
         out = await env.say(11, data=ans("", "", "", ""))
-        assert "Urinishlar: 25% → 0%" in text(out) and "Fonetika (1–2-savollar): <b>0%</b> (oldin 50%)" in text(out)
+        assert "Urinishlar: 25% → 0%" in text(out)
         assert env.db.best(env.db.test(1), 2)[1] == 25
         # muddat tugadi
         env.db.x("UPDATE opens SET due=?", time.time() - 5)
@@ -166,7 +172,7 @@ def test_full_flow(tmp_path):
         out = env.s.sent[k:]
         rep = text(out, ADMIN)
         assert rep.count("muddat tugadi") == 1 and "Qayta ishlashi kerak: <b>1</b>" in rep
-        assert sum(type(m).__name__ == "SendPhoto" for m in out) == 1
+        assert sum(type(m).__name__ == "SendPhoto" and m.chat_id == ADMIN for m in out) == 1
         assert "Topshirdi: <b>2/3</b>" in rep and "Sobirov Anvar" in rep and "62%" in rep
         assert "Adabiyot &amp; nazariya 0%" in rep
         assert "Eng yaxshi natijangiz 25%" in text(out, 11) and "to‘g‘ri:" not in text(out)
@@ -176,7 +182,8 @@ def test_full_flow(tmp_path):
         assert buttons(out, 11) == ["🔁 Qayta: 1-savol <testi>"] and not text(out, 10)
         assert "tugadi" in text(await env.say(11, data=ans("A", "B", "F", "Mehrob")))
         assert "urinishlar: 25% → 0% → 100%" in text(await env.tap(ADMIN, "r:1:1"))
-        assert "Urinishlar: 25% → 0% → 100%" in text(await env.say(11, "📊 Bilim tahlilim"))
+        out = await env.say(11, "📊 Bilim tahlilim")
+        assert [type(m).__name__ for m in out] == ["SendPhoto"] and "ishlagan testlaringizdan" in text(out)
         assert "25% → 0% → 100%" in text(await env.tap(ADMIN, "s:2"))
         await env.tap(ADMIN, "end:1:1")
         await env.say(14, f"/start {code}")
@@ -301,7 +308,6 @@ def test_student_who_joins_later_starts_from_chosen_lesson(tmp_path):
     good, bad = ("A", "B", "F", "Mehrob"), ("A", "B", "F", "x")
 
     async def go():
-        from bot import progress
         env = Env(tmp_path)
         code = await setup(env)
         for n in (1, 2, 8, 9, 10, 11):
@@ -357,7 +363,6 @@ def test_reading_texts(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "RETRY_WAIT", 3600)
 
     async def go():
-        from bot import progress
         env = Env(tmp_path)
         await setup(env)
         plain = lambda ms, uid: [b.text for r in [m for m in ms if getattr(m, "chat_id", 0) == uid][-1].reply_markup.keyboard for b in r]  # noqa: E731
@@ -770,7 +775,6 @@ def test_retry_waits_an_hour(tmp_path, monkeypatch):
 
 
 def test_report_section_for_parents(tmp_path):
-    from bot import progress
 
     async def go():
         env = Env(tmp_path)
@@ -956,7 +960,7 @@ def test_exam_all_groups_rasch(tmp_path):
         await env.tap(ADMIN, "d:2:1:1")
         for uid, n in ((10, 20), (20, 45), (21, 30)):
             out = text(await env.say(uid, data=exam_ans(n)), None)
-            assert f"{n}/49" in out and "Diqqat" not in out and "keyingi" not in out and "tugagach chiqadi" in out and "Yozma" in out
+            assert f"{n}/49" in out and "Diqqat" not in out and "keyingi" not in out and "tugagach chiqadi" in out
         for uid in (10, 20):        # past olgan ham, baland olgan ham qayta topshirmaydi
             assert "bir marta" in text(await env.say(uid, data=exam_ans(49)))
             assert env.db.sub(1, env.db.by_tg(uid)["id"])["tries"] == 1
@@ -968,11 +972,12 @@ def test_exam_all_groups_rasch(tmp_path):
         out = await env.tap(ADMIN, "ee:1")
         rep = text(out, ADMIN)
         assert "3/5" in rep and "JMLE" in rep and "taxminiy" in rep and "Sobirov Anvar (11-A)" in rep
-        assert sum(type(m).__name__ == "SendPhoto" for m in out) == 2
+        assert sum(type(m).__name__ == "SendPhoto" and m.chat_id == ADMIN for m in out) == 2
         assert "Sertifikat balli" in text(out, 20) and "1/3" in text(out, 20) and "Olimov" not in text(out, 21)
         assert "topshirmadingiz" in text(out, 11)
         assert "tugagan" in text(await env.say(11, data=exam_ans(49)))
-        assert "Sertifikat balli" in text(await env.say(20, "📊 Bilim tahlilim"))
+        s = progress.student(env.db, env.db.by_tg(20), 0, env.app.cfg.tz)
+        assert "ball" in s.items[0].ball and type((await env.say(20, "📊 Bilim tahlilim"))[0]).__name__ == "SendPhoto"
         assert [o["test_id"] for o in env.db.agenda(env.db.by_tg(11), time.time())] == [2]     # tugagan test chiqmaydi
     run(go())
 
@@ -1030,3 +1035,39 @@ def test_written_answers_any_keyboard():
     assert not g.is_right("w", "OT/ISM", "fe‘l")
     t = {"types": ["w", "4"]}
     assert g.clean_answers(t, ["oʻtkan kunlar", "a"]) == ["OʻTKAN KUNLAR", "A"]
+
+
+def test_student_picture_counts_only_done_tests(tmp_path):
+    """O‘quvchining tahlili rasm: foiz faqat ishlagan testlaridan, ishlanmaganlari alohida ro‘yxatda."""
+    async def go():
+        env = Env(tmp_path)
+        await setup(env)
+        db, tz = env.db, env.app.cfg.tz
+        three = {"types": ["4"] * 3, "keys": ["A"] * 3, "topics": [[1, 2, "Fonetika"], [3, 3, "Imlo"]]}
+        for n in (1, 2, 3):
+            db.add_test(f"{n}-dars testi", *three.values())
+        db.add_test("1-namuna", *three.values())
+        ms = db.add_test("2-namuna", *three.values())
+        db.set_open(ms, 1, time.time() + 3600)
+        st = lambda: db.by_tg(10)  # noqa: E731
+        assert progress.todo(db, st(), tz)[0] == ("Dars testlari", "3 ta", "navbatdagisi: 1-dars testi")
+        out = await env.say(10, "📊 Bilim tahlilim")        # hali birorta ham test ishlamagan
+        assert type(out[0]).__name__ == "SendPhoto" and "Hali test ishlamagansiz" in text(out)
+        first = db.lessons()[0]["id"]
+        out = await env.say(10, data={"k": "ans", "t": first, "a": ["A", "A", "B"]})
+        assert [type(m).__name__ for m in out] == ["SendPhoto"] and "Diqqat" in text(out)
+        s, left = progress.student(db, st(), 0, tz), progress.todo(db, st(), tz)
+        assert s.avg == 66 and s.topics == [("Imlo", 0), ("Fonetika", 100)]     # ishlanmagani foizni tushirmaydi
+        assert left[0] == ("Dars testlari", "2 ta", "avval qayta ishlang: 1-dars testi") and left[1][0] == "2-namuna" and "gacha ochiq" in left[1][2] and len(left) == 2
+        db.x("UPDATE students SET joined=0")
+        db.x("UPDATE opens SET due=? WHERE test_id=?", time.time() - 5, ms)
+        assert progress.todo(db, st(), tz)[1] == ("2-namuna", "1 ta", "muddati tugagan, topshirilmagan")
+        # rasm ketmasa, tahlil matn bo‘lib boradi
+
+        async def broken(*a, **k):
+            return None
+        env.app._photo = broken
+        out = await env.say(10, data={"k": "ans", "t": first, "a": ["A", "A", "B"]})
+        assert "Mavzular bo‘yicha bilimingiz" in text(out) and "\0" not in text(out)
+        assert "Mavzular bo‘yicha bilimingiz" in text(await env.say(10, "📊 Bilim tahlilim"))
+    run(go())

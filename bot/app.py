@@ -19,6 +19,7 @@ e = html.escape
 WEB_VERSION = "9"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT = "📊 Hisobot"
+MARK = "\n\n\0"             # natija matnida mavzular tahlilining o‘rni: rasm ketsa bo‘sh qoladi, ketmasa matn bo‘lib yoziladi
 BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
 OLD_TESTS = "⏰ Muddat va natijalar"     # avvalgi menyu tugmasi, eski klaviaturalarda qolgan
 
@@ -229,17 +230,48 @@ class App:
         s = progress.one(self.db, st, t, self.cfg.tz, cache)
         await self._sheet(chat_id, progress.one_text(s), await asyncio.to_thread(progress.one_image, s))
 
-    async def _sheet(self, chat_id, text, img):
-        if not img:
-            return await self.send(chat_id, text)
+    async def _sheet(self, chat_id, text, img, **kw):
+        return img and await self._photo(chat_id, img, text, **kw) or await self.send(chat_id, text, **kw)
+
+    async def _photo(self, chat_id, img, caption=None, **kw):
         for _ in range(3):
             try:
-                return await self.bot.send_photo(chat_id, BufferedInputFile(img, "hisobot.png"), caption=text)
+                return await self.bot.send_photo(chat_id, BufferedInputFile(img, "hisobot.png"), caption=caption, **kw)
             except TelegramRetryAfter as ex:
                 await asyncio.sleep(ex.retry_after + 1)
             except TelegramAPIError as ex:
                 log.warning("hisobot ketmadi: %s", ex)
-                return await self.send(chat_id, text)
+                return None
+
+    async def send_mine(self, st):
+        """«📊 Bilim tahlilim»: o‘quvchining o‘ziga rasm. Foizlar ishlagan testlaridan, ishlanmaganlari alohida qizil."""
+        kw = {"reply_markup": self.menu(st["tg_id"])}
+        s, left = progress.student(self.db, st, 0, self.cfg.tz), progress.todo(self.db, st, self.cfg.tz)
+        if not s.done and not left:
+            return await self.send(st["tg_id"], "Hali test topshirmagansiz.", **kw)
+        text = "📊 Bilim tahlilingiz. Foizlar faqat ishlagan testlaringizdan hisoblangan." if s.done else \
+            "Hali test ishlamagansiz. Birinchi natijangizdan keyin tahlilingiz shu yerda chiqadi."
+        if not await self._photo(st["tg_id"], await asyncio.to_thread(progress.mine, s, left), text, **kw):
+            for text in self.stats(st) or ["Hali test topshirmagansiz."]:
+                for part in report.split(text):
+                    await self.send(st["tg_id"], part, **kw)
+
+    async def send_result(self, st, t, answers, text, prev=(), status=None):
+        """O‘quvchiga test natijasi: tahlil rasmda, qolgan gaplar matnda (MARK — tahlilning matndagi o‘rni)."""
+        m = g.marks(t, answers)
+        topics, (ball, n), p = g.by_topic(t, m), g.tally(t, m), g.result(t, answers)
+        kw, img = {"reply_markup": self.menu(st["tg_id"])}, None
+        if topics:
+            status = status or ("Natijangiz qabul qilindi" if t["exam"] else "Testdan o‘tdingiz" if p >= g.PASS else f"{g.PASS}% ga yetmadi, xato mavzularni takrorlang")
+            img = await asyncio.to_thread(progress.result, st["name"], t, topics, prev, p, f"{g.num(ball)}/{n}", self.db.history(t["id"], st["id"]), status)
+        short = text.replace(MARK, "")
+        fits = len(html.unescape(re.sub(r"<[^>]+>", "", short)).encode("utf-16-le")) // 2 <= 1024      # Telegram izoh chegarasi
+        sent = img and await self._photo(st["tg_id"], img, short if fits else None, **kw)
+        if sent and fits:
+            return
+        diag = self.diagnosis(t, topics, prev)
+        for part in report.split(short if sent else text.replace(MARK, f"\n\n{diag}" if diag else "")):
+            await self.send(st["tg_id"], part, **kw)
 
     async def send_students(self, chat_id, gid, days, tid=0):
         """Hamma o‘quvchining alohida varaqasi: davr bo‘yicha yoki (tid) bitta test bo‘yicha."""
@@ -279,15 +311,11 @@ class App:
             if not s["tg_id"]:
                 continue
             title, best = f"🔒 <b>{e(g.name(t))}</b>", self.db.best(t, s["id"])
-            if best and best[1] >= g.PASS:
-                text = self.personal(t, best[0]["answers"], show_key)
-            elif best:
-                text = (f"{title} muddati tugadi. Eng yaxshi natijangiz {best[1]}%, {g.PASS}% kerak edi.\n\n"
-                        + self.diagnosis(t, g.by_topic(t, g.marks(t, best[0]["answers"]))))
+            if best:
+                await self.send_result(s, t, best[0]["answers"], self.personal(t, best[0]["answers"], show_key) if best[1] >= g.PASS else
+                                       f"{title} muddati tugadi. Eng yaxshi natijangiz {best[1]}%, {g.PASS}% kerak edi.{MARK}")
             else:
-                text = f"{title} muddati tugadi, siz topshirmadingiz."
-            for p in report.split(text):
-                await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
+                await self.send(s["tg_id"], f"{title} muddati tugadi, siz topshirmadingiz.", reply_markup=self.menu(s["tg_id"]))
             await asyncio.sleep(0.05)
 
     async def send_exam(self, chat_id, x):
@@ -321,10 +349,10 @@ class App:
                 if not s["tg_id"]:
                     continue
                 sub = self.db.sub(tid, s["id"])
-                text = self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, s["id"])) if sub else \
-                    f"🔒 {title} yakunlandi, siz topshirmadingiz."
-                for p in report.split(text):
-                    await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
+                if sub:
+                    await self.send_result(s, t, sub["answers"], self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, s["id"])))
+                else:
+                    await self.send(s["tg_id"], f"🔒 {title} yakunlandi, siz topshirmadingiz.", reply_markup=self.menu(s["tg_id"]))
                 await asyncio.sleep(0.05)
 
     async def flush_late(self, wait=60):
@@ -345,8 +373,7 @@ class App:
             for sid in sids:
                 s, sub = self.db.student(sid), self.db.sub(tid, sid)
                 if s["tg_id"] and sub and x.of(sid):
-                    for p in report.split(self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, sid))):
-                        await self.send(s["tg_id"], p, reply_markup=self.menu(s["tg_id"]))
+                    await self.send_result(s, t, sub["answers"], self.personal(t, sub["answers"], True, "🎓 {} yakunlandi.", exam.personal(x, sid)))
 
     def key_safe(self, t):
         gids = [o["group_id"] for o in self.db.opens(tid=t["id"])]
@@ -388,9 +415,7 @@ class App:
         m = g.marks(test, answers)
         (ball, n), lab = g.tally(test, m), g.labels(test["types"])
         out = [head + (summary or f"Natijangiz: <b>{g.num(ball)}/{n}</b> ({g.pct(ball, n)}%)")]
-        diag = self.diagnosis(test, g.by_topic(test, m))
-        if diag:
-            out.append("\n" + diag)
+        out[0] += MARK
         bad = [i for i, ok in enumerate(m) if not ok]
         if bad and show_key:
             out.append("\n❌ Xatolar:\n" + "\n".join(

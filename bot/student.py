@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardM
 
 from . import grading as g
 from . import health, seed
-from .app import B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
+from .app import MARK, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -150,9 +150,7 @@ async def refresh(m: Message, app: App):
 async def stats(m: Message, app: App):
     st = app.db.by_tg(m.from_user.id)
     if st:
-        for text in app.stats(st) or ["Hali test topshirmagansiz."]:
-            for part in split(text):
-                await m.answer(part, reply_markup=app.menu(m.from_user.id))
+        await app.send_mine(st)
 
 
 @r.message(Command("myid"))
@@ -207,7 +205,8 @@ async def preview(m: Message, test, d, app: App):
         answers = g.clean_answers(test, d.get("a"))
     except ValueError:
         return await m.answer("Titul eskirgan. Yangi tugmani bosing.", reply_markup=app.menu(m.from_user.id))
-    for part in split(app.personal(test, answers, True, "👁 {}: sinov, natija saqlanmadi.")):
+    diag = app.diagnosis(test, g.by_topic(test, g.marks(test, answers)))
+    for part in split(app.personal(test, answers, True, "👁 {}: sinov, natija saqlanmadi.").replace(MARK, "\n\n" + diag if diag else "")):
         await m.answer(part, reply_markup=app.menu(m.from_user.id))
 
 
@@ -261,22 +260,20 @@ async def submit(m: Message, d, app: App):
     out = (f"<b>{e(g.name(test))}</b> tekshirildi" + (f" ({tries}-urinish)" if tries > 1 else "")
            + f".\nNatija: <b>{g.num(ball)}/{n}</b> ({p}%)" + (f"\n{g.path([a['pct'] for a in at_])}" if tries > 1 else "")
            + (f"\nBelgilanmagan javoblar: {empty}" if empty else ""))
-    diag = app.diagnosis(test, at_[-1]["topics"], at_[-2]["topics"] if tries > 1 else ())
+    prev = at_[-2]["topics"] if tries > 1 else ()
     sec, due, ok = g.section(test), item["due"], p >= g.PASS
     if test["exam"]:
         if app.db.fully_closed(test["id"]):         # natijalar hisoblanib bo‘lgan edi
             app.late[test["id"]] = (time.time(), [*app.late.get(test["id"], (0, []))[1], st["id"]])
             return await refuse("✅ Javobingiz muddatida yuborilgan, kechikib yetgan bo‘lsa ham qabul qilindi.\n"
                                 f"Natija: <b>{g.num(ball)}/{n}</b> ({p}%). Sertifikat balli bir necha daqiqada keladi.")
-        out = "✅ " + out + (f"\n\n{diag}" if diag else "") + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
+        out = "✅ " + out + MARK + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
             + (f" (sizning guruhingizda {app.fmt(due)})." if due else ".")
-        for part in split(out):
-            await m.answer(part, reply_markup=app.menu(uid))
-        return
+        return await app.send_result(st, test, answers, out, prev)
     again = app.db.retry_at(test["id"], st["id"])
     if ok:
         wrong = [x for x, r_ in zip(g.labels(test["types"]), g.marks(test, answers)) if not r_]
-        out = "✅ " + out + (f"\n\n{diag}" if diag else "")
+        out = "✅ " + out + MARK
         if sec == "d" and wrong:        # dars testi yakunlanmaydi, xato raqamlari shu yerda aytiladi
             out += "\n\n❌ Xato savollar: " + g.join(wrong)
     else:
@@ -284,11 +281,10 @@ async def submit(m: Message, d, app: App):
             f"Shu mavzularni takrorlang. Soat {app.hour(again)} dan keyin pastdagi 🔁 tugma orqali qayta yuborasiz. Oldingi javoblaringiz titulda turadi."
         out = (f"⚠️ <b>Diqqat! Natijangiz {g.PASS}% dan past.</b>\n"
                + (f"{g.PASS}% olmaguningizcha keyingi dars testi ochilmaydi.\n\n" if sec == "d" else "\n") + out
-               + (f"\n\n{diag}" if diag else "") + "\n\n" + retry)
+               + MARK + "\n\n" + retry)
     if ok:
         out += "\n\n🎉 Test siz uchun tugadi.\n\n" + app.pending_text(st)
-    for part in split(out):
-        await m.answer(part, reply_markup=app.menu(uid))
+    await app.send_result(st, test, answers, out, prev)
     group, o = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)], app.db.open_(test["id"], st["group_id"])
     if ok and not (o and o["closed_at"]) and all(app.db.passed(test, s["id"]) for s in group):
         k = f"{test['id']}:{st['group_id']}"

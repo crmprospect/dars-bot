@@ -26,6 +26,8 @@ class Item:
     history: list = field(default_factory=list)
     late: bool = False
     ball: str = ""                  # sertifikat balli
+    n: int = 1                      # nechta test (matnlar turi bitta qator)
+    at: float = 0                   # oxirgi urinish vaqti
 
 
 @dataclass
@@ -86,7 +88,7 @@ def student(db, st, days, tz, exams=None) -> Student:
                 agg.setdefault(n, []).append(v)
             continue
         hist = db.history(t["id"], st["id"])
-        it = Item(name, _state(t, p), p, hist, bool(end and (sub["first_at"] or 0) > end))
+        it = Item(name, _state(t, p), p, hist, bool(end and (sub["first_at"] or 0) > end), at=sub["at"])
         if t["exam"] and db.fully_closed(t["id"]):
             if t["id"] not in exams:
                 exams[t["id"]] = ex.build(db, t)
@@ -98,7 +100,7 @@ def student(db, st, days, tz, exams=None) -> Student:
             agg.setdefault(n, []).append(v)
     reading = db.texts(st)
     for w, v in ((w, texts[w]) for w, *_ in reading if w in texts):
-        items.append(Item(f"{w[0].upper()}{w[1:]}lar", "matn", round(sum(p for p, _ in v) / len(v)), [], ball=f"{len(v)} ta matn ishladi, {sum(ok for _, ok in v)} tasidan o‘tdi"))
+        items.append(Item(f"{w[0].upper()}{w[1:]}lar", "matn", round(sum(p for p, _ in v) / len(v)), [], ball=f"{len(v)} ta matn ishladi, {sum(ok for _, ok in v)} tasidan o‘tdi", n=len(v)))
     topics = sorted(((n, round(sum(v) / len(v))) for n, v in agg.items()), key=lambda x: x[1])
     return Student(st["id"], st["name"], db.group(st["group_id"])["name"], period(days, tz, now), items, topics, db.progress(st), reading)
 
@@ -158,10 +160,14 @@ def _head(d, title, sub):
     return y + 60
 
 
-def _bars(d, y, title, topics):
-    y += 34
-    d.text((PAD, y), title, font=_f(30, True), fill=INK)
-    y += 50
+def _title(d, y, text, col=INK):
+    d.text((PAD, y + 34), text, font=_f(30, True), fill=col)
+    return y + 84
+
+
+def _bars(d, y, title, topics, notes=None):
+    """notes: {mavzu: izoh} — mavzu ostidagi kichik yozuv."""
+    y = _title(d, y, title)
     for name, p in topics:
         d.text((PAD, y), _wrap(d, name, _f(26), 470, 1)[0], font=_f(26), fill=INK)
         x0, x1 = PAD + 500, W - PAD - 100
@@ -170,6 +176,9 @@ def _bars(d, y, title, topics):
             d.rounded_rectangle((x0, y + 6, x0 + max(20, (x1 - x0) * p // 100), y + 26), 10, fill=_color(p))
         d.text((W - PAD, y), f"{p}%", font=_f(26, True), fill=_color(p), anchor="ra")
         y += 46
+        if notes and notes.get(name):
+            d.text((PAD, y - 10), _wrap(d, notes[name], _f(21), 470, 1)[0], font=_f(21), fill=GREY)
+            y += 26
     return y
 
 
@@ -206,6 +215,82 @@ def image(s: Student) -> bytes:
         more = len(s.topics) > TOPICS
         y = _bars(d, y, "Mavzular bo‘yicha bilimi" + (" (eng zaiflari)" if more else ""), s.topics[:TOPICS])
     return _png(img, y)
+
+
+# ---------------- o‘quvchining o‘ziga
+def todo(db, st, tz) -> list[tuple[str, str, str]]:
+    """Ishlanmagan testlar: [(nomi, soni, izoh)]. Foizga qo‘shilmaydi, rasmda qizil bilan alohida turadi."""
+    now, lines, out = time.time(), {}, []
+    for t in db.always():
+        if db.applies(t, st) and not db.before(t, st):
+            lines.setdefault(g.line(t), []).append(t)
+    for (kind, x), ts in lines.items():
+        left = [t for t in ts if not db.best(t, st["id"])]
+        if not left:
+            continue
+        cur = next(t for t in ts if not db.passed(t, st["id"]))
+        name = f"{x[0].upper()}{x[1:]}lar" if kind == "m" else "Dars testlari" + (f", {x}-daraja" if x else "")
+        out.append((name, f"{len(left)} ta", ("navbatdagisi: " if cur in left else "avval qayta ishlang: ") + cur["title"]))
+    for o in sorted(db.opens(st["group_id"]), key=lambda o: g.order(o["title"])):
+        t, end = db.test(o["test_id"]), o["due"] or o["closed_at"]
+        if not db.missing(t, st) or end and end < st["joined"]:
+            continue
+        out.append((g.name(t), "1 ta", "muddati tugagan, topshirilmagan" if end and end <= now else
+                    f"{dt.datetime.fromtimestamp(end, tz):%d.%m.%Y %H:%M} gacha ochiq" if end else "ochiq"))
+    return out
+
+
+MINE = 20           # o‘quvchining rasmidagi mavzular
+
+
+def mine(s: Student, left: list) -> bytes:
+    """O‘quvchining bilim tahlili: foizlar faqat ishlagan testlaridan, ishlanmaganlari alohida qizil."""
+    tests, texts = [i for i in s.done if i.state != "matn"], [i for i in s.done if i.state == "matn"]
+    last = {id(i) for i in sorted(tests, key=lambda i: i.at)[-ROWS:]}
+    rows = [i for i in tests if id(i) in last] + texts
+    img = Image.new("RGB", (W, 1200 + 90 * (len(rows) + len(left)) + 46 * MINE), BG)
+    d = ImageDraw.Draw(img)
+    y = _head(d, "Bilim tahlilim", f"{s.name}, {s.group}")
+    y = _cells(d, y, [("O‘rtacha natija", "–" if s.avg is None else f"{s.avg}%", GREY if s.avg is None else _color(s.avg)),
+                      ("Ishlagan testlari", str(sum(i.n for i in s.done)), INK)] + ([("O‘tgan darslari", s.lessons, INK)] if s.road else []))
+    d.line((PAD, y, W - PAD, y), fill=INK, width=3)
+
+    def row(name, val, note, col, dim):
+        nonlocal y
+        y += 12
+        d.text((PAD, y), _wrap(d, name, _f(30, True), 780, 1)[0], font=_f(30, True), fill=dim if dim == RED else INK)
+        d.text((W - PAD, y), val, font=_f(32, True), fill=col, anchor="ra")
+        d.text((PAD, y + 40), _wrap(d, note, _f(24), W - 2 * PAD, 1)[0], font=_f(24), fill=dim)
+        y += 76
+        d.line((PAD, y, W - PAD, y), fill=LINE, width=2)
+
+    if rows:
+        y = _title(d, y, "Ishlangan testlar" + (f" (oxirgi {ROWS} tasi)" if len(tests) > ROWS else ""), GREEN) - 12
+        for i in rows:
+            row(i.title, f"{i.pct}%", word(i), _color(i.pct), AMBER if i.state in ("redo", "low") else GREY)
+    if left:
+        y = _title(d, y, "Ishlanmagan testlar", RED) - 12
+        for name, n, note in left:
+            row(name, n, note, RED, RED)
+    if s.topics:
+        y = _bars(d, y, "Ishlagan testlardagi mavzular" + (" (eng zaiflari)" if len(s.topics) > MINE else ""), s.topics[:MINE])
+    return _png(img, y)
+
+
+def result(name, t, topics, prev, pct, right, history, status) -> bytes:
+    """Bitta urinishning natijasi, o‘quvchining o‘ziga; prev — oldingi urinishdagi mavzular foizi."""
+    rng, old = g.ranges(t), {n: p for n, p in prev}
+    notes = {n: ", ".join([rng.get(n, "")] + [f"oldin {old.get(n)}%"] * (old.get(n, p) != p)) for n, p in topics}
+    img = Image.new("RGB", (W, 900 + 72 * len(topics)), BG)
+    d = ImageDraw.Draw(img)
+    y = _head(d, g.name(t), name)
+    y = _cells(d, y, [("Natija", f"{pct}%", _color(pct)), ("To‘g‘ri javob", right, INK), ("Urinish", str(max(1, len(history))), INK)])
+    d.line((PAD, y, W - PAD, y), fill=INK, width=3)
+    y += 20
+    for line, f, col in [(status, _f(30, True), _color(pct))] + ([(g.path(history), _f(26), GREY)] if len(history) > 1 else []):
+        d.text((PAD, y), _wrap(d, line, f, W - 2 * PAD, 1)[0], font=f, fill=col)
+        y += 46
+    return _png(img, _bars(d, y - 20, "Mavzular bo‘yicha bilimingiz", sorted(topics, key=lambda x: x[1]), notes) if topics else y)
 
 
 # ---------------- bitta test

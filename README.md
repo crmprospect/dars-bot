@@ -30,7 +30,7 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - «↩️ Ochishni bekor qilish» ustoz ochgan testni guruhdan qaytarib oladi.
 - To‘g‘ri javoblar MS namunasida test hamma guruhda yakunlangan va hamma 81% olgandagina, sertifikatda hamma guruh tugatgach ko‘rsatiladi. Dars testlarida ko‘rsatilmaydi: ular boshqalarga ochiq turadi.
 - Bir darsning 1- va 2-darajasi bir xil nomli ikkita alohida test. «Guruhlar → 🎚 Darajalar»da daraja belgilangan o‘quvchiga faqat o‘sha daraja chiqadi.
-- Har urinishdan keyin mavzular foizi chiqadi (oldingi urinish bilan solishtirib), «📊 Bilim tahlilim» tugmasi uni qayta ko‘rsatadi.
+- Har urinishdan keyin mavzular foizi rasm bo‘lib chiqadi (oldingi urinish bilan solishtirib). «📊 Bilim tahlilim» ham rasm: foizlar faqat ishlangan testlardan, ishlanmaganlari alohida qizil.
 - Matnli test: `{"title": "1-ilmiy matn", "types": "4*5", "keys": [...], "topics": [[1, 1, "Perifraz"]], "body": {"nom", "muallif", "matn": [["1", "..."]], "jadval": {"sarlavha", "qatorlar"} yoki null, "lugat", "savollar": [["savol", [4 variant]]]}}` yoki shularning ro‘yxati. Nomdagi raqam navbatni, qolgani turini bildiradi: «1-g‘azal» ham bo‘ladi. O‘tish chegarasi `need` (`bot/grading.py`).
 - Tayyor testni `.json` fayl qilib botga yuborsa bo‘ladi: `{"title", "level", "types": "4*32,6*3,w*8,p*1", "keys": [...], "topics": [[1, 10, "Fonetika"]]}` yoki shularning ro‘yxati.
 - `p`: a va b qismli yozma savol, kalitda ikki qator, har qismi yarim ball. Yozma kalitda variantlar `/` bilan ajratiladi. Kalitda vergul bo‘lsa («doʻst, dushman»), so‘zlar tartibi ahamiyatsiz.
