@@ -245,6 +245,10 @@ async def submit(m: Message, d, app: App):
     except ValueError as ex:
         logging.warning("titul xato: %s", ex)
         return await refuse("Titul o‘qilmadi. «🔄 Yangilash»ni bosib, titulni qayta oching.")
+    again = 0 if test["exam"] else app.db.retry_at(test["id"], st["id"])
+    if at < again:
+        return await refuse(f"⏳ Qayta yuborish soat {app.hour(again)} dan keyin ochiladi. Bu urinish hisoblanmadi, javoblaringiz titulda turibdi.\n"
+                            "Shu vaqtda xato mavzularni takrorlang: «📊 Bilim tahlilim».")
     app.db.add_sub(test, st["id"], answers, at)
     (ball, n), p = g.tally(test, g.marks(test, answers)), g.result(test, answers)
     empty = sum(not a for a in answers)
@@ -270,7 +274,8 @@ async def submit(m: Message, d, app: App):
         out = (f"⚠️ <b>Diqqat! Natijangiz {g.PASS}% dan past.</b>\nTestni qayta ishlashingiz shart. "
                f"{g.PASS}% olmaguningizcha keyingi test siz uchun ochilmaydi.\n\n{out}"
                + (f"\n\n{diag}" if diag else "")
-               + "\n\nShu mavzularni takrorlang va pastdagi 🔁 tugma orqali qayta ishlang. Oldingi javoblaringiz titulda turadi.")
+               + f"\n\nShu mavzularni takrorlang. Soat {app.hour(app.db.retry_at(test['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta yuborasiz. "
+               "Oldingi javoblaringiz titulda turadi.")
     for part in split(out):
         await m.answer(part, reply_markup=app.menu(uid))
     o = app.db.open_(test["id"], st["group_id"])

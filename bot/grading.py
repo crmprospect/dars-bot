@@ -9,6 +9,7 @@ import unicodedata
 LETTERS = {"4": "ABCD", "6": "ABCDEF", "m": "ABCDEF"}
 PARTS = {"p": ("a", "b"), "m": (" (33)", " (34)", " (35)")}      # bitta savol ichidagi qatorlar
 PASS = 90          # shu foizdan past bo‘lsa test qayta ishlanadi, keyingisi ochilmaydi
+RETRY_WAIT = 3600   # qayta urinishlar orasidagi eng kam vaqt, soniya: foizga qarab taxmin qilib bo‘lmasin
 WEAK = 60          # mavzu shu foizdan past bo‘lsa kamchilik hisoblanadi
 MAX_Q = 400
 # telefon klaviaturalaridagi apostrofga o‘xshash hamma belgilar: ʻ ʼ ʽ ʹ ˈ ˊ ˋ ‘ ’ ‛ ‚ ′ ‵ ` ´ ꞌ ＇ va h.k.

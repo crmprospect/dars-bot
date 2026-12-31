@@ -16,7 +16,7 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "7"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "8"          # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT = "📊 Hisobot"
 BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
@@ -55,6 +55,11 @@ class App:
     def fmt(self, ts):
         return dt.datetime.fromtimestamp(ts, self.cfg.tz).strftime("%d.%m.%Y %H:%M")
 
+    def hour(self, ts):
+        """14:50; boshqa kun bo‘lsa sanasi bilan."""
+        t = dt.datetime.fromtimestamp(ts + 59, self.cfg.tz)      # daqiqa yuqoriga yaxlitlanadi
+        return t.strftime("%H:%M" if t.date() == dt.datetime.now(self.cfg.tz).date() else "%d.%m.%Y %H:%M")
+
     def day_end(self, days=0):
         d = dt.datetime.now(self.cfg.tz).date() + dt.timedelta(days=days)
         return dt.datetime.combine(d, dt.time(23, 59, 59), self.cfg.tz).timestamp()
@@ -78,7 +83,8 @@ class App:
     def test_url(self, test, student):
         return self.cfg.web_url + "index.html?" + urlencode({
             "t": test["id"], "u": student["id"] if student else 0, "n": g.name(test), "s": g.pack_types(test["types"]),
-            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, **({"x": 1} if test["exam"] else {})})
+            "w": student["name"] if student else "Ustoz (sinov)", "v": WEB_VERSION, **({"x": 1} if test["exam"] else {}),
+            **({"r": int(at)} if student and not test["exam"] and (at := self.db.retry_at(test["id"], student["id"])) > time.time() else {})})
 
     def menu(self, tg_id, lesson=None):
         rows, retry = [], ()
@@ -128,6 +134,9 @@ class App:
         for o in items:
             if o["pct"] is not None:
                 s = f"🔁 qayta ishlash majburiy, natijangiz {o['pct']}%"
+                at = self.db.retry_at(o["test_id"], st["id"])
+                if at > time.time():
+                    s += f". Soat {self.hour(at)} dan keyin yuborasiz"
             elif o["over"]:
                 s = "❗️ muddati o‘tgan, topshirish majburiy"
             else:

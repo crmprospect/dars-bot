@@ -12,6 +12,7 @@
 <main class="sheet">
   <h1 id="title">Javoblar varaqasi</h1>
   <div class="who"><span>O‘quvchi</span><b id="who"></b></div>
+  <p class="err" id="wait" hidden></p>
   <p class="hint">Doirachani bosib belgilang. Qayta bossangiz, belgi o‘chadi.</p>
   <div id="qs"></div>
 </main>
@@ -37,6 +38,8 @@ try { a = JSON.parse(localStorage.getItem(store)) || []; } catch (e) {}
 a = types.map((t, i) => typeof a[i] === "string" ? a[i].toUpperCase() : "");
 $("title").textContent = p.get("n") || "Javoblar varaqasi";
 if (p.get("x")) $("rule").textContent = "Bu test bir marta topshiriladi. Yuborgandan keyin javobni o‘zgartirib bo‘lmaydi.";
+const again = +p.get("r") || 0, wait = () => { const s = again - Date.now() / 1000; return s > 0 && s < 4000 ? Math.ceil(s / 60) : 0; };    // qayta urinishgacha daqiqa
+if (wait()) { $("wait").hidden = false; $("wait").textContent = `Qayta yuborish ${wait()} daqiqadan keyin ochiladi. Hozir javoblarni belgilab turishingiz mumkin, ular saqlanadi.`; }
 $("who").textContent = p.get("w") || "";
 $("all").textContent = types.length;
 
@@ -88,6 +91,7 @@ $("send").onclick = () => {
 };
 $("no").onclick = () => $("dlg").close();
 $("yes").onclick = () => {
+  if (wait()) return $("err").textContent = `Qayta yuborish ${wait()} daqiqadan keyin ochiladi. Javoblaringiz saqlanib turibdi.`;
   const data = JSON.stringify({k: "ans", t: +p.get("t"), a: a.map(x => x.trim())});
   if (new TextEncoder().encode(data).length > 4096) return $("err").textContent = "Yozma javoblar juda uzun. Ularni qisqartiring.";
   if (!tg || !tg.platform || tg.platform === "unknown") return $("err").textContent = "Titulni Telegramdagi bot tugmasi orqali oching.";

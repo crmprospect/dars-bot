@@ -21,6 +21,11 @@ from bot.main import dispatcher
 ADMIN = 1
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch):
+    monkeypatch.setattr(g, "RETRY_WAIT", 0)     # kutish alohida testda tekshiriladi
+
+
 class Fake(BaseSession):
     def __init__(self):
         super().__init__()
@@ -515,6 +520,33 @@ def test_daily_backup(tmp_path):
         await env.app.backup(force=True)
         assert len(list((tmp_path / "zaxira").glob("dars-*.db"))) == 14 and f.exists()
         assert not [m for m in await env.say(10, "/zaxira") if type(m).__name__ == "SendDocument"]
+    run(go())
+
+
+def test_retry_waits_an_hour(tmp_path, monkeypatch):
+    async def go():
+        monkeypatch.setattr(g, "RETRY_WAIT", 3600)
+        env = Env(tmp_path)
+        await setup(env)
+        await env.say(ADMIN, data=TEST)
+        await env.tap(ADMIN, "d:1:1:1")
+        url = lambda ms: [m for m in ms if getattr(m, "chat_id", 0) == 10][-1].reply_markup.keyboard[0][0].web_app.url  # noqa: E731
+        now = dt.datetime.now(dt.timezone.utc)
+        out = await env.say(10, data=ans("A", "A", "B", "x"))
+        assert "dan keyin pastdagi" in text(out) and "&r=" in url(out)
+        out = await env.say(10, data=ans("A", "B", "F", "Mehrob"))
+        assert "hisoblanmadi" in text(out) and env.db.history(1, 1) == [25] and env.db.sub(1, 1)["tries"] == 1
+        assert "dan keyin yuborasiz" in text(await env.say(10, "🔄 Yangilash"))
+        assert "1/4" in text(await env.say(11, data=ans("A", "A", "B", "x")))       # boshqaga ta’sir qilmaydi
+        env.db.x("UPDATE attempts SET at=at-3601")
+        out = await env.say(10, data=ans("A", "B", "F", "x"), date=now + dt.timedelta(seconds=30))
+        assert env.db.history(1, 1) == [25, 75] and "&r=" in url(out)
+        env.db.x("UPDATE attempts SET at=at-3700")
+        out = await env.say(10, "🔄 Yangilash")
+        assert "&r=" not in url(out) and "yuborasiz" not in text(out)
+        assert "tugadi" in text(await env.say(10, data=ans("A", "B", "F", "Mehrob")))
+        out = await env.say(ADMIN, data=ans("A", "B", "F", "x"))        # ustoz sinovida kutish yo‘q
+        assert "sinov" in text(out) and "sinov" in text(await env.say(ADMIN, data=ans("A", "B", "F", "x")))
     run(go())
 
 

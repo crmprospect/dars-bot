@@ -290,6 +290,11 @@ class DB:
         r = self.one("SELECT * FROM subs WHERE test_id=? AND student_id=?", tid, sid)
         return {**dict(r), "answers": json.loads(r["answers"])} if r else None
 
+    def retry_at(self, tid, sid) -> float:
+        """Qayta urinish shu vaqtdan ochiladi; hali topshirmagan bo‘lsa 0."""
+        last = self.one("SELECT MAX(at) a FROM attempts WHERE test_id=? AND student_id=?", tid, sid)["a"]
+        return last + g.RETRY_WAIT if last else 0
+
     def _attempt(self, test, sid, answers, at):
         self.x("INSERT INTO attempts(test_id,student_id,at,pct,topics,answers) VALUES(?,?,?,?,?,?)", test["id"], sid, at,
                g.result(test, answers), json.dumps(g.by_topic(test, g.marks(test, answers)), ensure_ascii=False),
