@@ -159,7 +159,7 @@ async def c_student(c: CallbackQuery, app: App):
     done = [(t, h) for x in reversed(app.lessons()) for t in x if (h := app.db.history(t["id"], s["id"]))]
     res = "".join(f"\n• {e(g.name(t))}: {' → '.join(f'{p}%' for p in h[-8:])}" for t, h in done[-30:])
     await show(c, f"👤 <b>{e(s['name'])}</b>\nGuruhi: {e(app.db.group(s['group_id'])['name'])}\nTelefon: {e(s['phone'] or 'hali yubormagan')}" + (f"\n\nNatijalari:{res}" if res else ""), ikb(
-        [("📊 Ota-onasi uchun hisobot", f"rs:{s['id']}:30")],
+        [("📊 Ota-onasi uchun hisobot", f"ru:{s['id']}")],
         [("🔀 Boshqa guruhga o‘tkazish", f"sm:{s['id']}")] if len(app.db.groups()) > 1 else [],
         [("Telegramdan uzish", f"su:{s['id']}")] if s["tg_id"] else [],
         [("Guruhdan chiqarish", f"sd:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
@@ -715,13 +715,65 @@ def report_view(app, gid=0, days=30):
         return ("📊 <b>Hisobot</b>\nGuruhni tanlang:" if grps else "Hali guruh yo‘q."), ikb(*[[(x["name"], f"rp:{x['id']}:{days}")] for x in grps[:90]])
     gid = gid or grps[0]["id"]
     st = app.db.students(gid)
-    return (f"📊 <b>{e(app.db.group(gid)['name'])}</b>, hisobot\nDavrni tanlang, keyin o‘quvchi ismini bosing: uning alohida varaqasi keladi, "
-            "uni ota-onasiga yo‘naltirasiz. Unda boshqa o‘quvchilar ko‘rinmaydi." if st else "Bu guruhda hali o‘quvchi yo‘q."), ikb(
+    return (f"📊 <b>{e(app.db.group(gid)['name'])}</b>, hisobot\nButun guruh uchun davrni yoki bitta testni tanlang. Ota-onaga yuborish uchun o‘quvchi ismini bosing: "
+            "uning varaqasida boshqa o‘quvchilar ko‘rinmaydi." if st else "Bu guruhda hali o‘quvchi yo‘q."), ikb(
         [((f"✅ {nm}" if d == days else nm), f"rp:{gid}:{d}") for d, nm in progress.PERIODS.items()] if st else [],
         [("📈 Guruh statistikasi (siz uchun)", f"rg:{gid}:{days}")] if st else [],
         [("👨‍👩‍👧 Hamma o‘quvchining varaqasi", f"ra:{gid}:{days}")] if st else [],
-        *[[(f"👤 {s['name']}", f"rs:{s['id']}:{days}")] for s in st[:90]],
+        [("📝 Bitta test bo‘yicha", f"rt:{gid}")] if st else [],
+        *[[(f"👤 {s['name']}", f"ru:{s['id']}")] for s in st[:90]],
         [("⬅️ Guruhlar", "rp:0:30")] if len(grps) > 1 else [])
+
+
+def student_report_view(app, sid):
+    s = app.db.student(sid)
+    rows = []
+    for t in progress.tests_of(app.db, sid=sid)[-85:]:
+        b = app.db.best(t, sid)
+        rows.append([(f"📝 {g.name(t).replace(' testi', '')}: " + (f"{b[1]}%" if b else "topshirmagan"), f"ry:{sid}:{t['id']}")])
+    return (f"👤 <b>{e(s['name'])}</b>, {e(app.db.group(s['group_id'])['name'])}\nDavrni bosing: shu davrdagi hamma testlari bir varaqada keladi."
+            + ("\nYoki bitta testni bosing: faqat o‘sha test tahlili keladi." if rows else "")), ikb(
+        [(f"🗓 {nm}", f"rs:{sid}:{d}") for d, nm in progress.PERIODS.items()], *rows, [("⬅️ Orqaga", f"rp:{s['group_id']}:30")])
+
+
+def test_report_view(app, gid, tid=0):
+    """Guruhning bitta test bo‘yicha hisoboti: avval test, keyin guruh yoki o‘quvchi."""
+    name, t = e(app.db.group(gid)["name"]), app.db.test(tid) if tid else None
+    if not t:
+        ts = progress.tests_of(app.db, gid)[-90:]
+        return (f"📝 <b>{name}</b>\nQaysi test hisoboti kerak?" if ts else f"<b>{name}</b> guruhiga hali test ochilmagan."), ikb(
+            *[[(g.name(x).replace(" testi", ""), f"rt:{gid}:{x['id']}")] for x in ts], [("⬅️ Orqaga", f"rp:{gid}:30")])
+    rows = []
+    for s in app.db.students(gid)[:90]:
+        if app.db.applies(t, s):
+            b = app.db.best(t, s["id"])
+            rows.append([(f"👤 {s['name']}: " + (f"{b[1]}%" if b else "topshirmagan"), f"ry:{s['id']}:{tid}")])
+    return f"📝 <b>{e(g.name(t))}</b>, {name}\nGuruh hisoboti siz uchun. Ota-onaga o‘quvchi ismini bosib, alohida varaqasini yuboring.", ikb(
+        [("📈 Guruh hisoboti (siz uchun)", f"er:{tid}" if t["exam"] else f"r:{tid}:{gid}")],
+        [("👨‍👩‍👧 Hamma o‘quvchining varaqasi", f"rz:{gid}:{tid}")] if rows else [], *rows, [("⬅️ Testlar", f"rt:{gid}")])
+
+
+@r.callback_query(F.data.startswith("ru:"))
+async def c_report_student(c: CallbackQuery, app: App):
+    await show(c, *student_report_view(app, ints(c)[0]))
+
+
+@r.callback_query(F.data.startswith("rt:"))
+async def c_report_test(c: CallbackQuery, app: App):
+    await show(c, *test_report_view(app, *ints(c)))
+
+
+@r.callback_query(F.data.startswith(("ry:", "rz:")))
+async def c_report_one(c: CallbackQuery, app: App):
+    n, tid = ints(c)
+    t = app.db.test(tid)
+    if not t:
+        return await c.answer("Test o‘chirilgan.", show_alert=True)
+    await c.answer("Tayyorlanmoqda…")
+    if c.data.startswith("ry:"):
+        await app.send_one(c.from_user.id, app.db.student(n), t)
+    else:
+        app.spawn(app.send_students(c.from_user.id, n, 0, tid))
 
 
 @r.message(F.text == B_REPORT)

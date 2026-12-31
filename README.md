@@ -15,7 +15,7 @@ Token faqat serverdagi `.env` da turadi. Baza `~/dars-bot/data/` da, o‘chirilm
 
 Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saqlanmaydi.
 
-**📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Bot ota-onalarga o‘zi hech narsa yubormaydi.
+**📊 Hisobot** → guruh → davr (7 kun, 30 kun, hammasi): «📈 Guruh statistikasi» ustoz uchun, o‘quvchi ismi bosilsa uning alohida varaqasi keladi, ustoz uni ota-onasiga yo‘naltiradi. Guruhda ham, o‘quvchida ham bitta test bo‘yicha hisobot bor. Bot ota-onalarga o‘zi hech narsa yubormaydi.
 
 ## Yangi dars qo‘shish
 Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi, ochishni ustoz qiladi. Shifr kaliti va `.json` repoga qo‘yilmaydi.

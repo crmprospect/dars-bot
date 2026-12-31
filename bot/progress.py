@@ -118,8 +118,11 @@ def summary(s: Student) -> str:
 # ---------------- rasm
 def _cells(d, y, cells):
     for i, (lab, val, col) in enumerate(cells):
-        x = PAD + i * (W - 2 * PAD) // len(cells)
-        d.text((x, y), val, font=_f(56, True), fill=col)
+        w = (W - 2 * PAD) // len(cells)
+        x, size = PAD + i * w, 56
+        while size > 24 and d.textlength(val, font=_f(size, True)) > w - 24:       # «296/300» qo‘shni songa tegmasin
+            size -= 2
+        d.text((x, y + (56 - size)), val, font=_f(size, True), fill=col)
         d.text((x, y + 68), lab, font=_f(24), fill=GREY)
     return y + 128
 
@@ -180,6 +183,106 @@ def image(s: Student) -> bytes:
     if s.topics:
         more = len(s.topics) > TOPICS
         y = _bars(d, y, "Mavzular bo‘yicha bilimi" + (" (eng zaiflari)" if more else ""), s.topics[:TOPICS])
+    return _png(img, y)
+
+
+# ---------------- bitta test
+def tests_of(db, gid=0, sid=0) -> list:
+    """Hisoboti bor testlar: guruhga ochilgan yoki o‘quvchi topshirgan; bo‘lim va dars tartibida."""
+    if sid:
+        st = db.student(sid)
+        rows = db.all("SELECT test_id FROM opens WHERE group_id=? UNION SELECT test_id FROM subs WHERE student_id=?", st["group_id"], sid)
+    else:
+        rows = db.all("SELECT test_id FROM opens WHERE group_id=? UNION SELECT b.test_id FROM subs b JOIN students s ON s.id=b.student_id "
+                      "WHERE s.group_id=? AND s.active=1", gid, gid)
+    return sorted((db.test(r["test_id"]) for r in rows), key=lambda t: (g.section(t), g.order(t["title"]), t["level"]))
+
+
+@dataclass
+class One:
+    name: str
+    sub: str                        # guruh va test nomi
+    item: Item
+    right: str = ""                 # 28/30
+    lines: list = field(default_factory=list)
+    topics: list = field(default_factory=list)
+    mean: int | None = None         # guruh o‘rtachasi, ismlarsiz
+
+
+def one(db, st, t, tz, exams=None) -> One:
+    """Bitta o‘quvchining bitta testdagi natijasi."""
+    exams = {} if exams is None else exams
+    fmt = lambda ts: dt.datetime.fromtimestamp(ts, tz).strftime("%d.%m.%Y %H:%M")  # noqa: E731
+    title, o, now = g.name(t).replace(" testi", ""), db.open_(t["id"], st["group_id"]), time.time()
+    out = One(st["name"], f"{db.group(st['group_id'])['name']}. {title}", Item(title, "wait"))
+    end = o and (o["due"] or o["closed_at"])
+    if end:
+        out.lines.append(f"Muddat: {fmt(end)}")
+    got = [b[1] for s in db.students(st["group_id"]) if (b := db.best(t, s["id"]))]
+    if len(got) > 2:                # ikki kishida o‘rtacha boshqa o‘quvchining bahosini oshkor qiladi
+        out.mean = round(sum(got) / len(got))
+    best = db.best(t, st["id"])
+    if not best:
+        if end and end <= now:
+            can = {x["test_id"] for x in db.agenda(st, now)[0]}
+            out.item.state = "missed" if t["exam"] or t["id"] in can else "locked"
+        return out
+    sub, p = best
+    m = g.marks(t, sub["answers"])
+    ball, n = g.tally(t, m)
+    it = out.item = Item(title, "exam" if t["exam"] else "ok" if p >= g.PASS else "redo", p, db.history(t["id"], st["id"]),
+                         bool(end and (sub["first_at"] or 0) > end))
+    if t["exam"] and db.fully_closed(t["id"]):
+        if t["id"] not in exams:
+            exams[t["id"]] = ex.build(db, t)
+        r = exams[t["id"]].of(st["id"])
+        if r and r[1].t is not None:
+            it.ball = f"{r[1].ball} ball" + (f", {r[1].grade}" if r[1].grade else "")
+    out.right = f"{g.num(ball)}/{n}"
+    out.lines.append(f"Topshirdi: {fmt(sub['first_at'] or sub['at'])}" + (", muddatdan keyin" if it.late else ""))
+    if len(it.history) > 1:
+        out.lines.append(g.path(it.history))
+    out.topics = sorted(g.by_topic(t, m), key=lambda x: x[1])
+    return out
+
+
+def state(i: Item) -> str:
+    return "hali topshirmagan, muddati tugamagan" if i.state == "wait" else word(Item(i.title, i.state, i.pct, ball=i.ball))
+
+
+def one_text(s: One) -> str:
+    out = [f"👤 <b>{e(s.name)}</b>", f"📝 {e(s.sub)}", ""]
+    if s.item.pct is None:
+        return "\n".join(out + [state(s.item).capitalize() + "."])
+    out.append(f"Natija: <b>{s.item.pct}%</b> ({s.right}), {state(s.item)}")
+    weak = [n for n, p in s.topics if p < g.WEAK][:4]
+    if weak:
+        out.append("🔴 Takrorlashi kerak: " + e(", ".join(weak)))
+    return "\n".join(out)
+
+
+def one_image(s: One) -> bytes:
+    img = Image.new("RGB", (W, 1000 + 46 * TOPICS), BG)
+    d = ImageDraw.Draw(img)
+    y = _head(d, s.name, s.sub)
+    i = s.item
+    cells = [("Natija", "–" if i.pct is None else f"{i.pct}%", GREY if i.pct is None else _color(i.pct))]
+    if i.pct is not None:
+        cells += [("To‘g‘ri javob", s.right, INK), ("Urinish", str(max(1, len(i.history))), INK)]
+    if s.mean is not None:
+        cells.append(("Guruh o‘rtachasi", f"{s.mean}%", INK))
+    y = _cells(d, y, cells)
+    d.line((PAD, y, W - PAD, y), fill=INK, width=3)
+    y += 20
+    col = {"ok": GREEN, "redo": AMBER, "missed": RED}.get(i.state, INK)
+    d.text((PAD, y), _wrap(d, state(i).capitalize(), _f(30, True), W - 2 * PAD, 1)[0], font=_f(30, True), fill=col)
+    y += 50
+    for line in s.lines:
+        d.text((PAD, y), _wrap(d, line, _f(26), W - 2 * PAD, 1)[0], font=_f(26), fill=GREY)
+        y += 38
+    if s.topics:
+        more = len(s.topics) > TOPICS
+        y = _bars(d, y, "Shu testdagi mavzular" + (" (eng zaiflari)" if more else ""), s.topics[:TOPICS])
     return _png(img, y)
 
 

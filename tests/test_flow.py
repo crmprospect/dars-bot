@@ -554,7 +554,19 @@ def test_report_section_for_parents(tmp_path):
         assert sum(type(x).__name__ == "SendPhoto" for x in out) == 3 and "3 ta o‘quvchining" in text(out)
         out = await env.tap(ADMIN, "rg:1:30")
         assert "umumiy statistika" in text(out) and "Sobirov Anvar" in text(out) and sum(type(x).__name__ == "SendPhoto" for x in out) == 1
-        for d in ("rp:0:30", "rp:2:30", "rg:2:30", "ra:2:7", "rs:1:7"):
+        # bitta test bo‘yicha: guruhda ham, o‘quvchida ham
+        out = await env.tap(ADMIN, "ru:1")
+        assert "1-dars: 100%" in str(out) and "3-dars: topshirmagan" in str(out) and "rs:1:7" in str(out)
+        cap = [x.caption for x in await env.tap(ADMIN, "ry:1:2") if type(x).__name__ == "SendPhoto"]
+        assert len(cap) == 1 and "2-dars" in cap[0] and "Natija: <b>25%</b> (1/4), qayta ishlashi kerak" in cap[0] and "1-dars" not in cap[0]
+        one = lambda tg, tid: progress.one(env.db, env.db.by_tg(tg), env.db.test(tid), env.app.cfg.tz)  # noqa: E731
+        assert [one(10, 3).item.state, one(11, 1).item.state, one(11, 2).item.state] == ["locked", "missed", "locked"]
+        assert "ball" in one(10, 4).item.ball and one(10, 1).mean is None and "Urinishlar: 25% → 100%" in one(10, 1).lines
+        assert "2-dars" in str(await env.tap(ADMIN, "rt:1")) and "rz:1:2" in str(await env.tap(ADMIN, "rt:1:2"))
+        out = await env.tap(ADMIN, "rz:1:1")
+        assert sum(type(x).__name__ == "SendPhoto" for x in out) == 3
+        assert "er:4" in str(await env.tap(ADMIN, "rt:1:4")) and "o‘zlashtirish" in text(await env.tap(ADMIN, "r:1:1"))
+        for d in ("rt:2", "rt:2:4", "ry:1:4", "ry:3:1", "ry:1:99", "ru:3", "rp:0:30", "rp:2:30", "rg:2:30", "ra:2:7", "rs:1:7"):
             assert await env.tap(ADMIN, d), d
         env.db.x("UPDATE attempts SET at=at-40*86400")
         env.db.x("UPDATE opens SET due=due-40*86400")

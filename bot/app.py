@@ -192,22 +192,32 @@ class App:
     async def send_student(self, chat_id, st, days, cache=None):
         """O‘quvchining alohida varaqasi: ustoz uni ota-onaga yo‘naltiradi."""
         s = progress.student(self.db, st, days, self.cfg.tz, cache)
-        if not s.items:
-            return await self.send(chat_id, progress.summary(s))
-        img = await asyncio.to_thread(progress.image, s)
+        await self._sheet(chat_id, progress.summary(s), s.items and await asyncio.to_thread(progress.image, s))
+
+    async def send_one(self, chat_id, st, t, cache=None):
+        """O‘quvchining bitta test bo‘yicha varaqasi."""
+        s = progress.one(self.db, st, t, self.cfg.tz, cache)
+        await self._sheet(chat_id, progress.one_text(s), await asyncio.to_thread(progress.one_image, s))
+
+    async def _sheet(self, chat_id, text, img):
+        if not img:
+            return await self.send(chat_id, text)
         for _ in range(3):
             try:
-                return await self.bot.send_photo(chat_id, BufferedInputFile(img, "hisobot.png"), caption=progress.summary(s))
+                return await self.bot.send_photo(chat_id, BufferedInputFile(img, "hisobot.png"), caption=text)
             except TelegramRetryAfter as ex:
                 await asyncio.sleep(ex.retry_after + 1)
             except TelegramAPIError as ex:
                 log.warning("hisobot ketmadi: %s", ex)
-                return await self.send(chat_id, progress.summary(s))
+                return await self.send(chat_id, text)
 
-    async def send_students(self, chat_id, gid, days):
-        cache, sts = {}, self.db.students(gid)
+    async def send_students(self, chat_id, gid, days, tid=0):
+        """Hamma o‘quvchining alohida varaqasi: davr bo‘yicha yoki (tid) bitta test bo‘yicha."""
+        cache, sts, t = {}, self.db.students(gid), self.db.test(tid) if tid else None
+        if t:
+            sts = [s for s in sts if self.db.applies(t, s)]
         for st in sts:
-            await self.send_student(chat_id, st, days, cache)
+            await (self.send_one(chat_id, st, t, cache) if t else self.send_student(chat_id, st, days, cache))
             await asyncio.sleep(0.3)
         await self.send(chat_id, f"✅ {len(sts)} ta o‘quvchining hisoboti tayyor. Har birini o‘z ota-onasiga yo‘naltiring.")
 
