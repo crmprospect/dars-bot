@@ -3,9 +3,6 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 LOG="$HOME/dars-autoupdate.log"
-git fetch -q origin main 2>>"$LOG" || exit 0
-OLD=$(git rev-parse HEAD); NEW=$(git rev-parse origin/main)
-[ "$OLD" = "$NEW" ] && exit 0
 notify() {
   local tok; tok=$(grep -E '^BOT_TOKEN=' .env | cut -d= -f2-)
   for id in $(grep -E '^ADMIN_IDS=' .env | cut -d= -f2- | tr ',' ' '); do
@@ -13,6 +10,23 @@ notify() {
       --data-urlencode "chat_id=${id}" --data-urlencode "text=$1" || true
   done
 }
+# boshqaruv sahifasini bir marta yoqadi (ustoz serverga kirmaydi); deploy/panel.version o‘zgarsa, yana bir marta urinadi
+panel() {
+  local want have out
+  want=$(cat deploy/panel.version 2>/dev/null) || return 0
+  have=$(cat "$HOME/.dars-panel" 2>/dev/null || true)
+  [ -n "$want" ] && [ "$want" != "$have" ] || return 0
+  echo "$want" > "$HOME/.dars-panel" || return 0       # natijasidan qat’i nazar qayta-qayta urinilmaydi
+  if out=$(bash deploy/panel.sh 2>&1); then
+    notify "✅ Boshqaruv sahifasi yoqildi. Xabar yozish joyining yonidagi «Boshqaruv» tugmasini bosing (ko‘rinmasa, botdan chiqib qayta kiring)."
+  else
+    notify "Boshqaruv sahifasi yoqilmadi, bot avvalgidek ishlayapti. Shu xabarni Claude’ga yuboring:"$'\n'"$(printf '%s' "$out" | grep -F '❌' | tail -1 | cut -c1-600)"
+  fi
+  printf '%s\n' "$out" >> "$LOG"
+}
+git fetch -q origin main 2>>"$LOG" || exit 0
+OLD=$(git rev-parse HEAD); NEW=$(git rev-parse origin/main)
+[ "$OLD" = "$NEW" ] && { panel; exit 0; }
 git merge -q --ff-only origin/main >>"$LOG" 2>&1 || { notify "❌ Bot yangilanmadi (git)."; exit 1; }
 # titul sahifasi Render da, shuning uchun docs/ uchun botni qayta yoqish shart emas
 git diff --name-only "$OLD" "$NEW" | grep -qvE '(\.md$|^tests/|^deploy/|^docs/)' || exit 0
