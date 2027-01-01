@@ -58,7 +58,7 @@ class Env:
 
     def msg(self, uid, text=None, data=None, date=None):
         self.n += 1
-        return Message(message_id=self.n, date=date or dt.datetime.now(dt.timezone.utc), chat=Chat(id=uid, type="private"),
+        return Message(message_id=self.n, date=date or dt.datetime.fromtimestamp(time.time(), dt.timezone.utc), chat=Chat(id=uid, type="private"),
                        from_user=User(id=uid, is_bot=False, first_name="U"), text=text,
                        web_app_data=WebAppData(data=json.dumps(data), button_text="b") if data else None)
 
@@ -1547,3 +1547,286 @@ def test_extra_admin_on_page(tmp_path):
         await (await panel.start(env.app, "127.0.0.1", 0)).cleanup()
         assert {m.chat_id for m in env.s.sent[k:]} == {ADMIN, 62}
     run(go())
+
+
+Q = {"types": "4*4", "keys": list("ABCD"), "topics": [[1, 4, "Imlo"]]}
+
+
+class Clock:
+    """Vaqtni o‘zimiz suramiz: bot ham, baza ham shu soatga qaraydi."""
+    def __init__(self, monkeypatch, tz, *a):
+        self.tz, self.now = tz, dt.datetime(*a, tzinfo=tz)
+        monkeypatch.setattr(time, "time", lambda: self.now.timestamp())
+
+    def to(self, *a):
+        self.now = dt.datetime(*a, tzinfo=self.tz)
+        return self.now
+
+
+def test_stopped_student_is_nudged(tmp_path, monkeypatch):
+    """3, 7 va 14-kuni bittadan, kechqurun; ishlasa boshidan; hammasini o‘tgan, yangi qo‘shilgan va ulanmaganga bormaydi; bot qayta yonsa ikkilanmaydi."""
+    async def go():
+        from bot import remind
+        env = Env(tmp_path)
+        db, app, tz = env.db, env.app, env.app.cfg.tz
+        ck = Clock(monkeypatch, tz, 2027, 1, 4, 12, 0)       # dushanba
+        await setup(env)
+        for n in (1, 2):
+            db.add_test(f"{n}-dars testi", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]])
+        t1, t2 = (t["id"] for t in db.lessons())
+
+        async def at(*a, fresh=False):
+            """Shu vaqtda bot ikki marta tekshiradi; fresh: orada bot o‘chib yonadi."""
+            k = len(env.s.sent)
+            await remind.tick(app, ck.to(*a))
+            if fresh:
+                app.db = DB(tmp_path / "t.db")
+            await remind.tick(app, ck.now)
+            out = env.s.sent[k:]
+            assert all(17 <= ck.now.hour < 21 for m in out if m.chat_id != ADMIN)
+            return [m.chat_id for m in out if "dars testi" in (m.text or "") and m.chat_id != ADMIN], text(out)
+        assert (await at(2027, 1, 6, 18, 0))[0] == []                   # 2 kun: hali erta
+        assert (await at(2027, 1, 7, 12, 30))[0] == []                  # 3 kun to‘ldi, lekin kunduzi bormaydi
+        assert (await at(2027, 1, 7, 3, 0))[0] == [] and (await at(2027, 1, 7, 21, 30))[0] == []
+        ck.to(2027, 1, 7, 13, 0)
+        await env.say(11, data=ans(*"ABCD", t=t1))                      # 11 bugun ishladi
+        got, tx = await at(2027, 1, 7, 17, 0, fresh=True)
+        assert got == [10] and "3 kundan beri" in tx and "1-dars testi" in tx and "2-dars" not in tx
+        assert [(await at(2027, 1, d, 18, 0))[0] for d in (8, 9)] == [[], []]       # har kuni takrorlanmaydi
+        got, tx = await at(2027, 1, 10, 18, 0)
+        assert got == [11] and "3 kun oldin ishlagansiz" in tx and "2-dars testi" in tx
+        assert (await at(2027, 1, 11, 18, 0))[0] == [10]                 # 7-kun
+        ck.to(2027, 1, 12, 19, 0)
+        await env.say(11, data=ans(*"ABCD", t=t2))                      # hammasini o‘tdi: endi bezovta qilinmaydi
+        days = {d: (await at(2027, 1, d, 18, 0))[0] for d in range(12, 32)}
+        assert {d: v for d, v in days.items() if v} == {18: [10]}       # 14-kun oxirgisi, keyin jim
+        ck.to(2027, 2, 1, 15, 0)
+        await env.say(10, data=ans(*"BBBB", t=t1))                      # qaytib ishladi va yana to‘xtadi: boshidan
+        assert [(await at(2027, 2, d, 18, 0))[0] for d in (2, 3, 4, 5, 8)] == [[], [], [10], [], [10]]
+        # hammasini o‘tganidan keyin yangi dars qo‘shildi: shu kundan sanaladi
+        ck.to(2027, 2, 8, 20, 0)
+        db.add_test("3-dars testi", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]])
+        assert 11 not in (await at(2027, 2, 9, 18, 0))[0] and (await at(2027, 2, 12, 18, 0))[0] == [11]
+        # ro‘yxatga ancha oldin yozilgan, endi ulangan o‘quvchi
+        ck.to(2027, 3, 1, 16, 0)
+        await env.say(12, f"/start {db.group(1)['code']}")
+        await env.phone(12)
+        await env.say(12, "Sobirov Anvar")
+        assert 12 not in (await at(2027, 3, 1, 17, 0))[0] and 12 in (await at(2027, 3, 4, 17, 0))[0]
+        # uzoq vaqt o‘chiq turgan bot bir nechta emas, bitta eslatma yuboradi
+        db.x("DELETE FROM kv WHERE k LIKE 'nudge%'")
+        assert sorted((await at(2027, 4, 1, 18, 0))[0]) == [10, 11, 12] and (await at(2027, 4, 2, 18, 0))[0] == []
+    run(go())
+
+
+def test_nudge_survives_lost_connection(tmp_path, monkeypatch):
+    """Aloqa o‘rtada uzilsa, ketmaganlarga keyin boradi, ketganlarga qayta bormaydi. Botni bloklagan o‘quvchi qolganini to‘xtatmaydi."""
+    async def go():
+        from aiogram.exceptions import TelegramForbiddenError, TelegramNetworkError
+        from bot import remind
+        env = Env(tmp_path)
+        db, app = env.db, env.app
+        ck = Clock(monkeypatch, app.cfg.tz, 2027, 1, 4, 12, 0)
+        await setup(env)
+        db.add_test("1-dars testi", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]])
+        for i in (1, 2, 3):
+            db.add_student(1, f"Yana {i}", 20 + i)
+        ms = db.add_test("1-namuna", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]])
+        real, got, down = env.s.make_request, [], [22]
+
+        async def req(bot, m, timeout=None):
+            uid = getattr(m, "chat_id", 0)
+            if type(m).__name__ == "SendMessage" and uid != ADMIN:
+                if uid in down:
+                    raise TelegramNetworkError(method=m, message="uzildi")
+                if uid == 11:
+                    raise TelegramForbiddenError(method=m, message="blocked")
+                got.append(uid)
+            return await real(bot, m, timeout)
+        env.s.make_request = req
+        for when, prep in (((2027, 1, 7, 17, 0), None), ((2027, 1, 7, 21, 30), lambda: db.set_open(ms, 1, dt.datetime(2027, 1, 7, 23, 59, tzinfo=app.cfg.tz).timestamp()))):
+            got.clear()
+            down[:] = [22]
+            if prep:
+                ck.to(2027, 1, 7, 9, 0)
+                prep()
+            await remind.tick(app, ck.to(*when))
+            await remind.tick(app, ck.now)
+            assert 22 not in got and len(got) == len(set(got)) < 4
+            app.db = DB(tmp_path / "t.db")          # shu orada bot ham qayta yondi
+            down.clear()
+            await remind.tick(app, ck.now)
+            await remind.tick(app, ck.now)
+            assert sorted(got) == [10, 21, 22, 23]
+        # bosh adminning ro‘yxati ham yo‘qolmaydi
+        down[:], k = [ADMIN], len(env.s.sent)
+        env.s.make_request = real
+        monkeypatch.setattr(remind, "deliver", lambda *a, **kw: asyncio.sleep(0, False))
+        assert not await remind.weekly(app, ck.to(2027, 1, 11, 9, 0))
+        monkeypatch.undo()
+        assert await remind.weekly(app, ck.now) and not await remind.weekly(app, ck.now) and len(env.s.sent) == k + 1
+    run(go())
+
+
+def test_weekly_list_of_stopped(tmp_path, monkeypatch):
+    """Dushanba 9:00 da faqat bosh adminga; bot o‘chiq bo‘lsa, shu hafta keyinroq; hech kim to‘xtamagan bo‘lsa, jim."""
+    async def go():
+        from bot import remind
+        env = Env(tmp_path)
+        db, app = env.db, env.app
+        ck = Clock(monkeypatch, app.cfg.tz, 2027, 1, 1, 12, 0)      # juma
+        await setup(env, "11-A", "11-B")
+        await new_admin(env, 60)
+        t = db.add_test("1-dars testi", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]])
+        db.add_student(2, "Zokirova <Zuhra>", 20)
+
+        async def at(*a):
+            k = len(env.s.sent)
+            await remind.weekly(app, ck.to(*a))
+            app.db = DB(tmp_path / "t.db")
+            await remind.weekly(app, ck.now)
+            return env.s.sent[k:]
+        assert not await at(2027, 1, 1, 12, 0) and not await at(2027, 1, 3, 12, 0) and not await at(2027, 1, 4, 8, 59)     # o‘rnatilgan hafta ham, erta tong ham jim
+        out = await at(2027, 1, 4, 12, 30)
+        assert [m.chat_id for m in out] == [ADMIN] and "3 ta" in text(out) and "Zokirova &lt;Zuhra&gt;: 3 kun" in text(out) and "Sobirov" not in text(out)     # ulanmagan o‘quvchi kirmaydi
+        assert text(out).index("11-A") < text(out).index("11-B") and not await at(2027, 1, 5, 9, 0)
+        ck.to(2027, 1, 10, 20, 0)
+        await env.say(10, data=ans(*"ABCD", t=t))
+        out = await at(2027, 1, 13, 21, 0)       # dushanba kuni bot o‘chiq edi
+        assert "2 ta" in text(out) and "Aliyev" not in text(out)
+        ck.to(2027, 1, 17, 20, 0)
+        for u in (11, 20):
+            await env.say(u, data=ans(*"ABCD", t=t))
+        assert not await at(2027, 1, 18, 9, 0)
+    run(go())
+
+
+def test_warn_time():
+    """Muddat eslatmasi qachon: 3 soat oldin, qisqa muddatda uchdan biri qolganda, tunda emas."""
+    from bot.remind import warn_at
+    tz = ZoneInfo("Asia/Tashkent")
+    d = lambda day, h, m=0: dt.datetime(2027, 1, day, h, m, tzinfo=tz).timestamp()  # noqa: E731
+    for opened, due, want in ((d(1, 9), d(3, 23, 59), d(3, 20, 59)), (None, d(3, 23, 59), d(3, 20, 59)), (d(1, 15), d(1, 17), d(1, 16, 20)), (d(1, 15), d(1, 16), d(1, 15, 40)),
+                              (d(1, 15), d(1, 15, 20), None), (d(1, 9), d(2, 8), d(1, 21)), (d(1, 22), d(2, 10), d(2, 8)), (d(1, 22), d(1, 23, 59), None),
+                              (d(1, 20, 30), d(1, 23, 59), d(1, 21)), (d(1, 9), d(2, 1), d(1, 21)), (d(1, 23), d(2, 8, 20), None)):
+        assert warn_at(opened, due, tz) == want, (opened, due)
+
+
+def test_deadline_warning(tmp_path, monkeypatch):
+    """Faqat topshirmaganlarga, bir marta, bir nechta test bitta xabarda; muddat o‘zgarsa qaytadan; yakunlangan yoki qaytarib olinganida jim."""
+    async def go():
+        from bot import remind
+        env = Env(tmp_path)
+        db, app, tz = env.db, env.app, env.app.cfg.tz
+        ck = Clock(monkeypatch, tz, 2027, 1, 4, 9, 0)
+        await setup(env, "11-A", "11-B")
+        db.add_student(2, "Boshqa Guruh", 20)
+        a, b = (db.add_test(f"{n}-namuna", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]]) for n in (1, 2))
+        ex = db.add_test("Sertifikat 1", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]], exam=True)
+        due = dt.datetime(2027, 1, 4, 23, 59, 59, tzinfo=tz).timestamp()
+        for t in (a, b, ex):
+            db.set_open(t, 1, due)
+
+        async def at(*x):
+            k = len(env.s.sent)
+            await remind.tick(app, ck.to(*x))
+            app.db = DB(tmp_path / "t.db")
+            await remind.tick(app, ck.now)
+            return env.s.sent[k:]
+        await env.say(10, data=ans(*"ABCD", t=a))
+        await env.say(10, data=ans(*"AAAA", t=b))           # 81% dan past, lekin topshirgan
+        assert not await at(2027, 1, 4, 20, 58)
+        out = await at(2027, 1, 4, 20, 59)
+        assert [m.chat_id for m in out] == [10, 11] and "3 soat qoldi" in text(out)
+        assert "Sertifikat" in text(out, 10) and "namuna" not in text(out, 10) and text(out, 11).count("namuna") == 2 and "Bir marta topshiriladi" in text(out, 11)
+        assert not await at(2027, 1, 4, 21, 30) and not db.one("SELECT 1 FROM kv WHERE k LIKE 'warn:%'")
+        # muddat uzaytirildi: yangisiga yana bitta
+        ck.to(2027, 1, 4, 22, 0)
+        db.set_open(a, 1, dt.datetime(2027, 1, 5, 20, 0, tzinfo=tz).timestamp())
+        for t in (b, ex):
+            db.cancel(t, 1)
+        assert not await at(2027, 1, 5, 10, 0)
+        assert [m.chat_id for m in await at(2027, 1, 5, 17, 0)] == [11]
+        # bot eslatma vaqtida o‘chiq edi: yonganida boradi, muddatga 15 daqiqa qolganda endi yo‘q
+        for h, want in ((19, [11]), (20, [])):
+            ck.to(2027, 1, 6, 9, 0)
+            db.set_open(a, 1, dt.datetime(2027, 1, 6, 20, 10, tzinfo=tz).timestamp())
+            assert [m.chat_id for m in await at(2027, 1, 6, h, 0)] == want
+        # muddatsiz, yakunlangan va boshqa guruh
+        db.set_open(a, 1, None)
+        db.set_open(a, 2, dt.datetime(2027, 1, 7, 20, 0, tzinfo=tz).timestamp())
+        db.x("UPDATE opens SET closed_at=1 WHERE group_id=2")
+        assert not await at(2027, 1, 7, 18, 0)
+    run(go())
+
+
+def test_main_admin_hears_about_deletions(tmp_path):
+    """Qo‘shimcha admin o‘chirsa yoki kalitni o‘zgartirsa, botdan ham, sahifadan ham bosh adminga bitta xabar; bosh adminning o‘zinikiga xabar yo‘q."""
+    async def go():
+        from bot import panel
+        env = Env(tmp_path)
+        await setup(env, "11-A", "Bo‘sh", "Yana")
+        db, app = env.db, env.app
+        await new_admin(env, 60)
+
+        async def page(uid, op, **kw):
+            k = len(env.s.sent)
+            await panel.OPS[op](app, uid, **kw)
+            while app.tasks:
+                await asyncio.gather(*list(app.tasks))
+            return env.s.sent[k:]
+
+        def told(out):
+            x = [m.text for m in out if getattr(m, "chat_id", 0) == ADMIN and "🔔" in (getattr(m, "text", None) or "")]
+            assert all("Admin <b>U" in t for t in x) and not any("🔔" in (getattr(m, "text", None) or "") for m in out if getattr(m, "chat_id", 0) != ADMIN)
+            return x
+        for uid in (60, ADMIN):
+            n = 1 if uid == 60 else 0
+
+            def saw(out, *words):
+                x = told(out)
+                assert len(x) == n and all(w in t for t in x for w in words), (x, words)
+            ids = [db.add_test(f"{i}-namuna{uid} <x>", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]]) for i in (1, 2)]
+            for t in ids:
+                db.set_open(t, 1, None)
+                await env.say(11, data=ans(*"ABCD", t=t))
+            # kalit
+            await env.tap(uid, f"k:{ids[0]}")
+            saw(await env.say(uid, "1 B"), "1-savol", "A → <b>B</b>", "1 ta o‘quvchining", "&lt;x&gt;")
+            assert not told(await env.say(uid, "1 B")) and not told(await env.say(uid, "1 Z"))       # o‘zgarmadi yoki xato yozildi
+            await env.say(uid, "/start")
+            saw(await page(uid, "set_key", tid=ids[1], i=1, key="c"), "2-savol", "B → <b>C</b>")
+            # guruhdan qaytarib olish va o‘chirish
+            saw(await env.tap(uid, f"un:{ids[0]}:1"), "qaytarib oldi")
+            assert not told(await env.tap(uid, f"un:{ids[0]}:1"))
+            saw(await page(uid, "cancel_test", tid=ids[1], gid=1), "qaytarib oldi")
+            assert not told(await env.tap(uid, f"td:{ids[0]}"))                                     # hali so‘ralyapti
+            saw(await env.tap(uid, f"tdd:{ids[0]}"), "testini o‘chirdi", "1 ta o‘quvchining javobi")
+            assert not told(await env.tap(uid, f"tdd:{ids[0]}"))                                    # ikkinchi bosish
+            saw(await page(uid, "delete_test", tid=ids[1]), "testini o‘chirdi")
+            # o‘quvchi
+            saw(await env.tap(uid, "sdd:3"), "Sobirov Anvar", "11-A", "chiqardi")
+            saw(await env.tap(uid, "sr:3"), "qaytardi")
+            saw(await page(uid, "remove", sid=3), "chiqardi")
+            saw(await page(uid, "restore", sid=3), "qaytardi")
+            for f in (lambda: env.tap(uid, "su:1"), lambda: page(uid, "unlink", sid=1)):
+                db.x("UPDATE students SET tg_id=10 WHERE id=1")
+                saw(await f(), "Aliyev Vali", "Telegramdan uzdi")
+            # ota-ona
+            for j, f in enumerate((lambda p: env.tap(uid, f"otdd:{p}"), lambda p: page(uid, "parent_del", pid=p))):
+                db.link_parent(db.parent_code(2), 50 + j, "Ota <b>")
+                saw(await f(db.parents(2)[0]["id"]), "Karimova Malika", "Ota &lt;b&gt;")
+            # bo‘sh guruh
+            gid = db.add_group("G1"), db.add_group("G2")
+            saw(await env.tap(uid, f"gd:{gid[0]}"), "G1")
+            saw(await page(uid, "group_del", gid=gid[1]), "G2")
+            # matnlar fayli: kalit o‘zgarsagina
+            await page(uid, "upload", items=[reading_test(1), reading_test(2)])
+            assert not told(await page(uid, "upload", items=[reading_test(1), reading_test(2)]))
+            r = reading_test(2)
+            old = r["keys"]
+            r["keys"] = ["B" if old[0] == "A" else "A", *old[1:]]
+            saw(await page(uid, "upload", items=[reading_test(1), r]), "1 ta matnning", "2-ilmiy matn")
+            await page(uid, "upload", items=[reading_test(2)])
+    run(go())
+

@@ -246,7 +246,10 @@ async def move(app, uid, sid, gid):
 
 @op
 async def unlink(app, uid, sid):
-    app.db.x("UPDATE students SET tg_id=NULL WHERE id=?", student(app, sid)["id"])
+    s = student(app, sid)
+    app.db.x("UPDATE students SET tg_id=NULL WHERE id=?", s["id"])
+    if s["tg_id"]:
+        app.tell_main(uid, f"{app.out_of(s)}ni Telegramdan uzdi. Natijalari saqlangan.")
     return "Telegramdan uzildi"
 
 
@@ -254,6 +257,7 @@ async def unlink(app, uid, sid):
 async def remove(app, uid, sid):
     s = student(app, sid)
     app.db.remove(s["id"])
+    app.tell_main(uid, f"{app.out_of(s)}ni guruhdan chiqardi. Natijalari saqlangan, qaytarish mumkin.")
     return f"{s['name']} guruhdan chiqarildi, natijalari saqlandi"
 
 
@@ -262,6 +266,7 @@ async def restore(app, uid, sid):
     if not app.db.restore(int(sid)):
         raise Bad("O‘quvchi allaqachon guruhda yoki guruh o‘chirilgan.")
     s = app.db.student(int(sid))
+    app.tell_main(uid, f"{app.out_of(s)}ni guruhga qaytardi.")
     if s["tg_id"]:
         await app.send(s["tg_id"], "Siz yana guruhdasiz.\n\n" + app.pending_text(s), reply_markup=app.menu(s["tg_id"]))
     return f"{s['name']} qaytarildi"
@@ -278,7 +283,8 @@ async def parent_link(app, uid, sid):
 
 @op
 async def parent_del(app, uid, pid):
-    app.db.x("DELETE FROM parents WHERE id=?", int(pid))
+    if p := app.db.one("SELECT * FROM parents WHERE id=?", int(pid)):
+        parents.drop(app, uid, p)
     return "Uzildi"
 
 
@@ -312,10 +318,11 @@ async def group_name(app, uid, gid, name):
 
 @op
 async def group_del(app, uid, gid):
-    group(app, gid)
+    name = group(app, gid)["name"]
     if app.db.students(gid):
         raise Bad("Guruhda o‘quvchi bor. Avval ularni boshqa guruhga o‘tkazing.")
     app.db.hide_group(gid)
+    app.tell_main(uid, f"<b>{e(name)}</b> guruhini o‘chirdi. Unda o‘quvchi yo‘q edi.")
     return "Guruh o‘chirildi"
 
 
@@ -405,14 +412,17 @@ async def close_test(app, uid, tid, gid=0):
 
 @op
 async def cancel_test(app, uid, tid, gid):
-    app.db.cancel(given(app, tid)["id"], group(app, gid)["id"])
+    t, x = given(app, tid), group(app, gid)
+    if app.db.open_(t["id"], x["id"]):
+        app.tell_main(uid, f"<b>{e(g.name(t))}</b> testini {e(x['name'])} guruhidan qaytarib oldi. Javoblar saqlangan.")
+    app.db.cancel(t["id"], x["id"])
     return "Guruhdan qaytarib olindi"
 
 
 @op
 async def delete_test(app, uid, tid):
     t = test(app, tid)
-    app.db.x("DELETE FROM tests WHERE id=?", t["id"])
+    app.gone(uid, t)
     await app.send(uid, f"🗑 {e(g.name(t))} o‘chirildi.", reply_markup=app.menu(uid))
     return "Test o‘chirildi"
 
@@ -424,10 +434,10 @@ async def set_key(app, uid, tid, i, key):
     if not 0 <= i < len(lab):
         raise Bad("Bunday savol yo‘q.")
     try:
-        t["keys"][i] = g.clean_key(t["types"][i], str(key), lab[i])
+        key = g.clean_key(t["types"][i], str(key), lab[i])
     except ValueError as ex:
         raise Bad(str(ex)) from None
-    n = app.db.set_keys(t["id"], t["keys"])
+    n = app.rekey(uid, t, i, key)
     return {"key": t["keys"][i], "text": f"{lab[i]}-savol: {t['keys'][i]}. " + (f"{n} ta o‘quvchining natijasi qayta hisoblandi" if n else "Natijalar o‘zgarmadi")}
 
 

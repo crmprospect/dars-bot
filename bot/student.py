@@ -104,7 +104,7 @@ async def next_step(m, tg, app):
                  tg, j["phone"], j["name"], grp["id"], time.time(), n, back["id"])
     elif same:
         n = app.db.start_in(grp["id"], same) if app.db.fresh(same["id"]) and not same["own"] else same["start"]      # ro‘yxat ancha oldin kiritilgan bo‘lishi mumkin
-        app.db.x("UPDATE students SET tg_id=?, phone=?, start=? WHERE id=?", tg, j["phone"], n, same["id"])
+        app.db.x("UPDATE students SET tg_id=?, phone=?, start=?, linked=? WHERE id=?", tg, j["phone"], n, time.time(), same["id"])
     else:
         app.db.add_student(grp["id"], j["name"], tg, phone=j["phone"])
     await joined(m, app, tg)

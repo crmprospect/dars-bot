@@ -21,8 +21,8 @@ CREATE TABLE IF NOT EXISTS students(
   name TEXT NOT NULL, tg_id INTEGER UNIQUE, active INTEGER NOT NULL DEFAULT 1,
   level INTEGER NOT NULL DEFAULT 0,
   phone TEXT, joined REAL NOT NULL DEFAULT 0, was_tg INTEGER,
-  start INTEGER NOT NULL DEFAULT 1, own INTEGER NOT NULL DEFAULT 0);
-  -- level 0: ikkala daraja; 1, 2: ustoz belgilagan. start: undan oldingi darslar talab qilinmaydi; own: uni ustoz o‘zi tanlagan
+  start INTEGER NOT NULL DEFAULT 1, own INTEGER NOT NULL DEFAULT 0, linked REAL);
+  -- level 0: ikkala daraja; 1, 2: ustoz belgilagan. start: undan oldingi darslar talab qilinmaydi; own: uni ustoz o‘zi tanlagan; linked: ro‘yxatdagi o‘quvchi Telegramini ulagan vaqt
 CREATE TABLE IF NOT EXISTS tests(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, types TEXT NOT NULL,
   keys TEXT NOT NULL, topics TEXT NOT NULL, created REAL NOT NULL,
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS tests(
 CREATE TABLE IF NOT EXISTS opens(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
   group_id INTEGER NOT NULL REFERENCES groups(id),
-  due REAL, closed_at REAL, PRIMARY KEY(test_id, group_id));
+  due REAL, closed_at REAL, opened REAL, warned REAL, PRIMARY KEY(test_id, group_id));   -- warned: muddat eslatmasi yuborilgan
 CREATE TABLE IF NOT EXISTS subs(
   test_id INTEGER NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
   student_id INTEGER NOT NULL REFERENCES students(id),
@@ -71,7 +71,8 @@ class DB:
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
                                  ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"), ("tests", "body", "TEXT"),
-                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "own", "INTEGER NOT NULL DEFAULT 0"), ("parents", "by_tg", "INTEGER")):
+                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "own", "INTEGER NOT NULL DEFAULT 0"), ("parents", "by_tg", "INTEGER"),
+                                 ("students", "linked", "REAL"), ("opens", "opened", "REAL"), ("opens", "warned", "REAL")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
@@ -192,7 +193,7 @@ class DB:
         if not s or s["active"] or not self.group(s["group_id"])["active"]:
             return False
         tg = s["was_tg"] if s["was_tg"] and not self.by_tg(s["was_tg"]) else None
-        self.x("UPDATE students SET active=1, tg_id=? WHERE id=?", tg, sid)
+        self.x("UPDATE students SET active=1, tg_id=?, linked=? WHERE id=?", tg, time.time(), sid)
         return True
 
     def former(self, tg, phone):
@@ -365,8 +366,8 @@ class DB:
         return next(iter(self.opens(gid, tid)), None)
 
     def set_open(self, tid, gid, due):
-        self.x("INSERT INTO opens(test_id,group_id,due) VALUES(?,?,?) ON CONFLICT(test_id,group_id) "
-               "DO UPDATE SET due=excluded.due, closed_at=NULL", tid, gid, due)
+        self.x("INSERT INTO opens(test_id,group_id,due,opened) VALUES(?,?,?,?) ON CONFLICT(test_id,group_id) "
+               "DO UPDATE SET due=excluded.due, closed_at=NULL, opened=excluded.opened, warned=NULL", tid, gid, due, time.time())
 
     def due_now(self, now):
         return [o for o in self.opens() if not o["closed_at"] and o["due"] and o["due"] <= now]

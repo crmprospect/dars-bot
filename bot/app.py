@@ -61,6 +61,36 @@ class App:
         """Hisobot va xabarlar boradigan hamma admin."""
         return list(dict.fromkeys([*self.cfg.admins, *(x["tg_id"] for x in self.db.extra_admins())]))
 
+    def tell_main(self, uid, what):
+        """Qo‘shimcha admin nimanidir o‘chirdi yoki kalitni o‘zgartirdi: bosh adminga darrov xabar. Bosh adminning o‘z ishi aytilmaydi."""
+        if self.is_main(uid):
+            return
+        x = self.db.admin_by_tg(uid)
+
+        async def go():
+            for a in self.cfg.admins:
+                for part in report.split(f"🔔 Admin <b>{e(x['name'] if x else str(uid))}</b>: {what}"):
+                    await self.send(a, part)
+        self.spawn(go())
+
+    def gone(self, uid, t):
+        """Testni o‘chiradi; qo‘shimcha admin bo‘lsa, bosh adminga aytiladi."""
+        n = self.db.one("SELECT COUNT(*) n FROM subs WHERE test_id=?", t["id"])["n"]
+        self.db.x("DELETE FROM tests WHERE id=?", t["id"])
+        self.tell_main(uid, f"<b>{e(g.name(t))}</b> testini o‘chirdi" + (f", {n} ta o‘quvchining javobi ham o‘chdi." if n else ". Javob topshirgan o‘quvchi yo‘q edi."))
+
+    def rekey(self, uid, t, i, key) -> int:
+        """Bitta savol kalitini almashtiradi (yozilishi tekshirilgan); natijasi o‘zgargan o‘quvchilar soni."""
+        old, t["keys"][i] = t["keys"][i], key
+        n = self.db.set_keys(t["id"], t["keys"])
+        if old != key:
+            self.tell_main(uid, f"<b>{e(g.name(t))}</b>, {g.labels(t['types'])[i]}-savol kalitini o‘zgartirdi: {e(old)} → <b>{e(key)}</b>. "
+                           + (f"{n} ta o‘quvchining natijasi qayta hisoblandi." if n else "Natijalar o‘zgarmadi."))
+        return n
+
+    def out_of(self, s) -> str:
+        return f"<b>{e(s['name'])}</b> ({e(self.db.group(s['group_id'])['name'])})"
+
     def link(self, grp):
         return f"https://t.me/{self.username}?start={grp['code']}"
 
@@ -503,8 +533,9 @@ class App:
                 await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
         for tid, gids in exams.items():
             await self.finish_exam(tid, gids, "muddat tugadi")
-        from . import parents
+        from . import parents, remind
         self.spawn(parents.weekly(self))
+        await remind.tick(self)
         await self.backup()
 
     async def scheduler(self):

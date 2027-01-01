@@ -29,6 +29,12 @@ def invite(app, s, by) -> str:
             f"shu havolani bosing, keyin «Start» tugmasini bosing:\n{link(app, s['id'], by)}")
 
 
+def drop(app, uid, p):
+    app.db.x("DELETE FROM parents WHERE id=?", p["id"])
+    if p["tg_id"]:
+        app.tell_main(uid, f"{app.out_of(app.db.student(p['student_id']))}ning ota-onasini uzdi: {e(p['name'])}. Unga natijalar bormaydi.")
+
+
 # ---------------- ota-ona tomoni
 def about(app, tg) -> str:
     kids = ", ".join(f"<b>{e(s['name'])}</b>" for s in app.db.children(tg))
@@ -144,7 +150,7 @@ async def c_del_do(c: CallbackQuery, app: App):
     p = app.db.one("SELECT * FROM parents WHERE id=?", ints(c)[0])
     if not p:
         return await c.answer("Bu ota-ona allaqachon uzilgan.")
-    app.db.x("DELETE FROM parents WHERE id=?", p["id"])
+    drop(app, c.from_user.id, p)
     await show(c, *page(app, p["student_id"]), toast="✅ Uzildi")
 
 

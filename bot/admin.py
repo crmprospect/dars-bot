@@ -109,7 +109,9 @@ async def c_hide(c: CallbackQuery, app: App):
     gid = ints(c)[0]
     if app.db.students(gid):
         return await c.answer("Guruhda o‘quvchi bor. Avval ularni boshqa guruhga o‘tkazing.", show_alert=True)
+    name = app.db.group(gid)["name"]
     app.db.hide_group(gid)
+    app.tell_main(c.from_user.id, f"<b>{e(name)}</b> guruhini o‘chirdi. Unda o‘quvchi yo‘q edi.")
     await show(c, *groups_view(app), toast="Guruh o‘chirildi")
 
 
@@ -256,6 +258,8 @@ async def c_student_do(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
     if c.data.startswith("su:"):
         app.db.x("UPDATE students SET tg_id=NULL WHERE id=?", s["id"])
+        if s["tg_id"]:
+            app.tell_main(c.from_user.id, f"{app.out_of(s)}ni Telegramdan uzdi. Natijalari saqlangan.")
         return await show(c, *group_view(app, s["group_id"]))
     n = app.db.one("SELECT COUNT(*) n FROM subs WHERE student_id=?", s["id"])["n"]
     await show(c, f"<b>{e(s['name'])}</b> «{e(app.db.group(s['group_id'])['name'])}» guruhidan chiqarilsinmi?\n"
@@ -268,6 +272,7 @@ async def c_remove(c: CallbackQuery, app: App):
     s = app.db.student(ints(c)[0])
     if s["active"]:
         app.db.remove(s["id"])
+        app.tell_main(c.from_user.id, f"{app.out_of(s)}ni guruhdan chiqardi. Natijalari saqlangan, qaytarish mumkin.")
     await show(c, f"<b>{e(s['name'])}</b> guruhdan chiqarildi. Natijalari saqlab qo‘yildi.",
                ikb([("↩️ Qaytarish", f"sr:{s['id']}")], [("⬅️ O‘quvchilar", f"gs:{s['group_id']}")]))
 
@@ -278,6 +283,8 @@ async def c_restore(c: CallbackQuery, app: App):
     ok = app.db.restore(s["id"])
     await show(c, *group_view(app, s["group_id"]), toast=f"✅ {s['name']} qaytarildi"[:190] if ok else "O‘quvchi allaqachon guruhda yoki guruh o‘chirilgan.")
     s = app.db.student(s["id"])
+    if ok:
+        app.tell_main(c.from_user.id, f"{app.out_of(s)}ni guruhga qaytardi.")
     if ok and s["tg_id"]:
         await app.send(s["tg_id"], "Siz yana guruhdasiz.\n\n" + app.pending_text(s), reply_markup=app.menu(s["tg_id"]))
 
@@ -730,6 +737,8 @@ async def c_cancel(c: CallbackQuery, app: App):
     tid, gid = ints(c)
     if is_lesson(app, tid):
         return await always_open(c, app, tid)
+    if app.db.open_(tid, gid):
+        app.tell_main(c.from_user.id, f"<b>{e(g.name(app.db.test(tid)))}</b> testini {e(app.db.group(gid)['name'])} guruhidan qaytarib oldi. Javoblar saqlangan.")
     app.db.cancel(tid, gid)
     await show(c, *open_view(app, tid, gid), toast="Test bu guruhdan qaytarib olindi")
 
@@ -939,7 +948,8 @@ async def c_del(c: CallbackQuery, app: App):
 
 @r.callback_query(F.data.startswith("tdd:"))
 async def c_del_do(c: CallbackQuery, app: App):
-    app.db.x("DELETE FROM tests WHERE id=?", ints(c)[0])
+    if t := app.db.test(ints(c)[0]):
+        app.gone(c.from_user.id, t)
     await show(c, *tests_view(app))
     await c.message.answer("🗑 Test o‘chirildi.", reply_markup=app.menu(c.from_user.id))     # eski titul tugmasi ham ketadi
 
@@ -989,7 +999,11 @@ async def save_items(m, items, app):
 
 async def save_texts(m, items, app):
     """Matnlar fayli: o‘nlab matn uchun ustozga bitta xabar."""
+    old = {t["id"]: t["keys"] for t in app.db.tests() if t["body"]}
     new, upd, bad = matn.load(app, items)
+    diff = [e(t["title"]) for t in app.db.tests() if t["id"] in old and t["keys"] != old[t["id"]]] if upd else []
+    if diff:
+        app.tell_main(m.from_user.id, f"fayl yuklab, {len(diff)} ta matnning javob kalitini o‘zgartirdi: {', '.join(diff[::-1][:30])}{' va boshqalar' if len(diff) > 30 else ''}. Natijalar qayta hisoblandi.")
     out = (["Qo‘shildi: <b>" + str(len(new)) + "</b> ta matn"] if new else []) + ([f"Yangilandi: <b>{upd}</b> ta"] if upd else []) \
         + ([f"❌ Qo‘shilmadi: {len(bad)} ta\n" + "\n".join(f"• {e(x)}" for x in bad[:10])] if bad else [])
     t, kb = texts_view(app)
@@ -1060,9 +1074,9 @@ async def t_key(m: Message, state: FSMContext, app: App):
         return await m.answer("Masalan: <code>7 34 B</code> (7-savol, 34)" if t and "m" in t["types"] else "Masalan: <code>12 B</code>")
     i = lab.index(mt[0])
     try:
-        t["keys"][i] = g.clean_key(t["types"][i], mt[1], lab[i])
+        key = g.clean_key(t["types"][i], mt[1], lab[i])
     except ValueError as ex:
         return await m.answer(f"❌ {e(str(ex))}")
-    n = app.db.set_keys(t["id"], t["keys"])
+    n = app.rekey(m.from_user.id, t, i, key)
     await m.answer(f"✅ {lab[i]}-savol kaliti: <b>{e(t['keys'][i])}</b>. "
                    + (f"Hamma urinish qayta hisoblandi, {n} ta o‘quvchining natijasi o‘zgardi." if n else "Topshirilgan natijalar o‘zgarmadi."))
