@@ -8,6 +8,7 @@ import time
 from . import grading as g
 
 WARMUP = 7 * 86400          # guruhning birinchi haftasida qo‘shilganlar darsni boshidan boshlaydi
+INVITE = 2 * 86400          # admin havolasi shuncha vaqt ishlaydi
 IDLE = 30 * 86400           # shuncha vaqt ishlamagan o‘quvchi guruh qaysi darsda ekanini belgilamaydi
 
 SCHEMA = """
@@ -47,7 +48,10 @@ CREATE INDEX IF NOT EXISTS attempts_i ON attempts(test_id, student_id);
 -- ota-ona: havola (code) bosilgach tg_id yoziladi va havola boshqa ishlamaydi
 CREATE TABLE IF NOT EXISTS parents(
   id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  code TEXT NOT NULL UNIQUE, created REAL NOT NULL, tg_id INTEGER, name TEXT, UNIQUE(student_id, tg_id));
+  code TEXT NOT NULL UNIQUE, created REAL NOT NULL, tg_id INTEGER, name TEXT, by_tg INTEGER, UNIQUE(student_id, tg_id));      -- by_tg: havolani olgan admin
+-- qo‘shimcha adminlar: havola (code) bosilgach tg_id yoziladi va havola boshqa ishlamaydi. Bosh admin bu yerda emas, .env da
+CREATE TABLE IF NOT EXISTS admins(
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, created REAL NOT NULL, tg_id INTEGER UNIQUE, name TEXT, joined REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
@@ -67,7 +71,7 @@ class DB:
                                  ("tests", "exam", "INTEGER NOT NULL DEFAULT 0"), ("students", "phone", "TEXT"), ("students", "joined", "REAL NOT NULL DEFAULT 0"),
                                  ("subs", "tries", "INTEGER NOT NULL DEFAULT 1"), ("subs", "first_pct", "INTEGER"),
                                  ("subs", "first_at", "REAL"), ("attempts", "answers", "TEXT"), ("students", "was_tg", "INTEGER"), ("tests", "body", "TEXT"),
-                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "own", "INTEGER NOT NULL DEFAULT 0")):
+                                 ("groups", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "start", "INTEGER NOT NULL DEFAULT 1"), ("students", "own", "INTEGER NOT NULL DEFAULT 0"), ("parents", "by_tg", "INTEGER")):
             if col not in {r["name"] for r in self.all(f"PRAGMA table_info({table})")}:
                 self.x(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         for r in self.all("SELECT s.test_id, s.student_id, s.at FROM subs s WHERE NOT EXISTS "
@@ -197,10 +201,10 @@ class DB:
                         "ORDER BY EXISTS(SELECT 1 FROM subs WHERE student_id=s.id) DESC, id DESC", tg, phone)
 
     # ---- ota-onalar
-    def parent_code(self, sid) -> str:
+    def parent_code(self, sid, by=None) -> str:
         self.x("DELETE FROM parents WHERE tg_id IS NULL AND created<?", time.time() - 30 * 86400)      # bosilmagan havola 30 kun yashaydi
         code = secrets.token_urlsafe(12)
-        self.x("INSERT INTO parents(student_id,code,created) VALUES(?,?,?)", sid, code, time.time())
+        self.x("INSERT INTO parents(student_id,code,created,by_tg) VALUES(?,?,?,?)", sid, code, time.time(), by)
         return code
 
     def link_parent(self, code, tg, name):
@@ -219,6 +223,47 @@ class DB:
 
     def children(self, tg) -> list:
         return self.all("SELECT s.* FROM students s JOIN parents p ON p.student_id=s.id WHERE p.tg_id=? AND s.active=1 ORDER BY s.name", tg)
+
+    # ---- qo‘shimcha adminlar
+    def admin_code(self) -> str:
+        self.x("DELETE FROM admins WHERE tg_id IS NULL AND created<?", time.time() - INVITE)
+        code = secrets.token_urlsafe(18)
+        self.x("INSERT INTO admins(code,created) VALUES(?,?)", code, time.time())
+        return code
+
+    def admin_open(self, code) -> bool:
+        """Havola hali ishlatilmagan va eskirmaganmi?"""
+        return bool(self.one("SELECT 1 FROM admins WHERE code=? AND tg_id IS NULL AND created>?", code, time.time() - INVITE))
+
+    def link_admin(self, code, tg, name) -> bool:
+        """Bitta buyruqda: ikki kishi birdan bossa ham faqat bittasi admin bo‘ladi."""
+        now = time.time()
+        return bool(self.x("UPDATE admins SET tg_id=?, name=?, joined=? WHERE code=? AND tg_id IS NULL AND created>?", tg, name[:80], now, code, now - INVITE).rowcount)
+
+    def is_admin(self, tg) -> bool:
+        return bool(self.admin_by_tg(tg))
+
+    def admin_by_tg(self, tg):
+        return self.one("SELECT * FROM admins WHERE tg_id=?", tg)
+
+    def admin_row(self, aid):
+        return self.one("SELECT * FROM admins WHERE id=? AND tg_id IS NOT NULL", aid)
+
+    def extra_admins(self) -> list:
+        return self.all("SELECT * FROM admins WHERE tg_id IS NOT NULL ORDER BY joined")
+
+    def admin_waiting(self) -> int:
+        return self.one("SELECT COUNT(*) n FROM admins WHERE tg_id IS NULL AND created>?", time.time() - INVITE)["n"]
+
+    def cancel_admin_codes(self):
+        self.x("DELETE FROM admins WHERE tg_id IS NULL")
+
+    def drop_admin(self, aid):
+        x = self.admin_row(aid)
+        if x:
+            self.x("DELETE FROM admins WHERE id=?", aid)
+            self.x("DELETE FROM parents WHERE tg_id IS NULL AND by_tg=?", x["tg_id"])      # qo‘lida qolgan ota-ona havolasi bilan natija ko‘rib yurmasin
+        return x
 
     def dump(self) -> bytes:
         """Bazaning to‘liq nusxasi (ishlab turgan paytda ham buzilmagan chiqadi)."""

@@ -168,7 +168,7 @@ def allowed(app, uid, tid, test):
     if not t or not t["body"]:
         return None, None, "Bu matn o‘chirilgan."
     st, o = current(app, uid, tid)
-    if uid in app.cfg.admins and (test or not o):
+    if app.is_admin(uid) and (test or not o):
         return t, None, ""
     if o:
         return t, o, ""

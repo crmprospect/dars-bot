@@ -1,5 +1,6 @@
 """Boshqaruv sahifasi (docs/panel.html) uchun jonli ma’lumot. Har so‘rovda Telegram imzosi va ustoz raqami shu yerda tekshiriladi:
 sahifa manzilini bilgan begona odam hech narsa ko‘ra olmaydi. PANEL_URL qo‘yilmagan bo‘lsa, bu qism umuman yonmaydi."""
+import functools
 import html
 import json
 import logging
@@ -9,10 +10,9 @@ from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 
 from aiohttp import web
-from aiogram.types import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 
-from . import admin, exam, parents, progress
+from . import admin, admins, exam, parents, progress
 from . import grading as g
 from .app import WEB_VERSION, App, e
 
@@ -32,6 +32,16 @@ def op(f):
     return f
 
 
+def main_op(f):
+    """Faqat bosh admin bajaradigan amal: qo‘shimcha admin so‘rovni qo‘lda yasasa ham o‘tmaydi."""
+    @functools.wraps(f)
+    async def go(app, uid, **kw):
+        if not app.is_main(uid):
+            raise Bad("Adminlarni faqat bosh admin boshqaradi.")
+        return await f(app, uid, **kw)
+    return op(go)
+
+
 def url(app) -> str:
     return f"{app.cfg.web_url}panel.html?" + urlencode({"api": app.cfg.panel_url, "v": WEB_VERSION})
 
@@ -45,7 +55,7 @@ def who(app, auth) -> int:
         fresh = -300 < time.time() - d.auth_date.timestamp() < AGE
     except (ValueError, TypeError, AttributeError):
         return 0
-    return uid if fresh and uid in app.cfg.admins else 0
+    return uid if fresh and app.is_admin(uid) else 0
 
 
 async def handle(req: web.Request) -> web.Response:
@@ -83,12 +93,8 @@ async def ping(req):
 
 async def start(app: App, host="0.0.0.0", port=PORT):
     """Bot yonganda: server va ustozning chatidagi «Boshqaruv» tugmasi."""
-    for a in app.cfg.admins if app.cfg.panel_url or app.db.get("panel") else ():     # hech qachon yoqilmagan bo‘lsa, menyuga tegilmaydi
-        try:
-            await app.bot.set_chat_menu_button(chat_id=a, menu_button=MenuButtonWebApp(text="Boshqaruv", web_app=WebAppInfo(url=url(app)))
-                                               if app.cfg.panel_url else MenuButtonDefault())
-        except Exception as ex:         # ustoz botga hali start bosmagan
-            log.warning("menyu tugmasi qo‘yilmadi: %s", ex)
+    for a in app.admins() if app.cfg.panel_url or app.db.get("panel") else ():     # hech qachon yoqilmagan bo‘lsa, menyuga tegilmaydi
+        await admins.menu_button(app, a)
     if not app.cfg.panel_url:
         app.db.drop("panel")
         return None
@@ -164,7 +170,7 @@ def lessons(app):
 async def home(app, uid):
     return {"groups": [{"id": x["id"], "name": x["name"], "start": app.db.newcomer(x["id"]), "pace": app.db.pace(x["id"]) or 0, "n": len(st := app.db.students(x["id"])),
                         "on": sum(bool(s["tg_id"]) for s in st), "link": app.link(x)} for x in app.db.groups()],
-            "lessons": lessons(app), "pass": g.PASS, "weak": g.WEAK}
+            "lessons": lessons(app), "pass": g.PASS, "weak": g.WEAK, "main": app.is_main(uid)}
 
 
 @op
@@ -265,7 +271,7 @@ async def restore(app, uid, sid):
 async def parent_link(app, uid, sid):
     """Havolali tayyor xabar ustozning chatiga ham boradi: u yerdan yo‘naltirish oson."""
     s = student(app, sid)
-    text = parents.invite(app, s)
+    text = parents.invite(app, s, uid)
     await app.send(uid, text)
     return "Tayyor xabar botdagi chatga yuborildi, uni ota-onaga yo‘naltiring"
 
@@ -479,3 +485,29 @@ async def send_report(app, uid, sid=0, gid=0, tid=0, days=30, everyone=False):
     else:
         app.spawn(app.send_group(uid, group(app, gid)["id"], days))
     return "Rasm botdagi chatga yuborildi"
+
+
+# ---------------- adminlar
+@main_op
+async def admin_list(app, uid):
+    return {"rows": [{"id": x["id"], "name": x["name"], "joined": x["joined"]} for x in app.db.extra_admins()], "waiting": app.db.admin_waiting()}
+
+
+@main_op
+async def admin_link(app, uid):
+    await app.send(uid, admins.invite(app))
+    return "Tayyor xabar botdagi chatga yuborildi, uni yangi adminga yo‘naltiring"
+
+
+@main_op
+async def admin_cancel(app, uid):
+    app.db.cancel_admin_codes()
+    return "Havolalar bekor qilindi"
+
+
+@main_op
+async def admin_del(app, uid, aid):
+    name = await admins.drop(app, int(aid))
+    if not name:
+        raise Bad("Bu admin allaqachon olib tashlangan.")
+    return f"{name} endi admin emas"

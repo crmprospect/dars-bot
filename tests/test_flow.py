@@ -84,8 +84,8 @@ class Env:
 
 
 def ENVDP(app):
-    from bot import admin, matn, parents, student
-    for r in (parents.r, parents.own, matn.r, admin.r, student.r):
+    from bot import admin, admins, matn, parents, student
+    for r in (admins.r, parents.r, parents.own, matn.r, admin.r, student.r):
         r._parent_router = None
     return dispatcher(app)
 
@@ -1076,7 +1076,8 @@ def test_exam_all_groups_rasch(tmp_path):
         assert sum(type(m).__name__ == "SendPhoto" and m.chat_id == ADMIN for m in out) == 2
         assert "Sertifikat balli" in text(out, 20) and "1/3" in text(out, 20) and "Olimov" not in text(out, 21)
         assert "topshirmadingiz" in text(out, 11)
-        assert "tugagan" in text(await env.say(11, data=exam_ans(49)))
+        later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=2)       # xabar vaqti soniyagacha yaxlitlanadi
+        assert "tugagan" in text(await env.say(11, data=exam_ans(49), date=later))
         s = progress.student(env.db, env.db.by_tg(20), 0, env.app.cfg.tz)
         assert "ball" in s.items[0].ball and type((await env.say(20, "📊 Bilim tahlilim"))[0]).__name__ == "SendPhoto"
         assert [o["test_id"] for o in env.db.agenda(env.db.by_tg(11), time.time())] == [2]     # tugagan test chiqmaydi
@@ -1421,4 +1422,128 @@ def test_panel_does_what_menus_do(tmp_path):
         assert "saqlanmaydi" in text((await do("preview", tid=ns[0]))[1], ADMIN) and "yuborilyapti" in (await do("send_all"))[0]
         await do("delete_test", tid=ns[1])
         await fails("one_test", tid=ns[1])
+    run(go())
+
+
+async def new_admin(env, uid):
+    """Bosh admin havola oladi, uid bosadi."""
+    code = text(await env.tap(ADMIN, "admn")).split("?start=")[1].split()[0]
+    return code, await env.say(uid, f"/start {code}")
+
+
+def test_extra_admin_in_bot(tmp_path):
+    """Qo‘shimcha admin: bir kishilik havola, hamma ish, lekin admin boshqarish va zaxira faqat bosh adminda."""
+    async def go():
+        from bot.app import B_ADMINS
+        env = Env(tmp_path)
+        await setup(env)
+        db, app = env.db, env.app
+        keys = lambda out, uid: [b.text for m in out if getattr(m, "chat_id", 0) == uid and getattr(getattr(m, "reply_markup", None), "keyboard", None) for r in m.reply_markup.keyboard for b in r]  # noqa: E731
+        assert "Hali qo‘shimcha admin yo‘q" in text(await env.say(ADMIN, B_ADMINS)) and B_ADMINS in keys(await env.say(ADMIN, "/start"), ADMIN)
+        code = text(await env.tap(ADMIN, "admn")).split("?start=")[1].split()[0]
+        assert "ishlatilmaydi" in text(await env.say(ADMIN, f"/start {code}"))      # o‘zi bosib ko‘rsa, sarflanmaydi
+        out = await env.say(10, f"/start {code}")                                   # o‘quvchi bosdi: admin bo‘lmaydi, havola qoladi
+        assert "siz uchun emas" in text(out, 10) and "o‘quvchi" in text(out, ADMIN) and not app.is_admin(10)
+        for bad in ("a_yolgon", "a_", "a_None", code + "x", code.lower() + "_"):
+            await env.say(66, f"/start {bad}")
+        assert not app.is_admin(66) and db.admin_waiting() == 1
+        out = await env.say(60, f"/start {code}")
+        assert app.is_admin(60) and not app.is_main(60) and "admin bo‘ldi" in text(out, ADMIN)
+        assert B_TESTS in keys(out, 60) and B_ADMINS not in keys(out, 60)
+        assert "ishlatilgan" in text(await env.say(61, f"/start {code}")) and not app.is_admin(61)        # ikkinchi odamga ishlamaydi
+        assert "allaqachon" in text(await env.say(60, f"/start {code}"))
+        # eskirgan va bekor qilingan havola
+        code2 = text(await env.tap(ADMIN, "admn")).split("?start=")[1].split()[0]
+        db.x("UPDATE admins SET created=created-3*86400 WHERE code=?", code2[2:])
+        assert "eskirgan" in text(await env.say(61, f"/start {code2}"))
+        code3 = text(await env.tap(ADMIN, "admn")).split("?start=")[1].split()[0]
+        await env.tap(ADMIN, "admc")
+        assert "eskirgan" in text(await env.say(61, f"/start {code3}")) and not app.is_admin(61)
+        # hamma ishni qiladi
+        assert "11-A" in text(await env.say(60, B_GROUPS)) and "Assalomu alaykum, ustoz" in text(await env.say(60, "/start"))
+        await env.say(60, data=MS)
+        out = await env.tap(60, "d:1:1:0")
+        assert "Test ochildi" in text(out, 10)
+        out = await env.tap(60, "end:1:1")
+        assert "yakunlandi" in text(out, ADMIN) and "yakunlandi" in text(out, 60)        # hisobot ikkalasiga ham
+        # adminlarni boshqara olmaydi, zaxira kelmaydi
+        me = db.admin_by_tg(60)["id"]
+        for who in (60, 10, 61):
+            for data in ("adm", "admn", "admc", f"admd:{me}", f"admdd:{me}"):
+                assert not await env.tap(who, data)
+            for t in (B_ADMINS, "/adminlar"):
+                assert "bosh admin" not in text(await env.say(who, t)).lower()
+        assert app.is_admin(60) and db.admin_waiting() == 0
+        assert not await env.say(60, "/zaxira")
+        out = await env.say(ADMIN, "/zaxira")
+        assert {m.chat_id for m in out if type(m).__name__ == "SendDocument"} == {ADMIN}
+        # olib tashlash: yarim qolgan ish ham, qo‘lidagi havola ham to‘xtaydi
+        await env.tap(60, "k:1")
+        link = text(await env.tap(60, "otn:2")).split("?start=")[1].split()[0]
+        keep = text(await env.tap(ADMIN, "otn:3")).split("?start=")[1].split()[0]
+        assert "Olib tashlansinmi" in text(await env.tap(ADMIN, f"admd:{me}"))
+        out = await env.tap(ADMIN, f"admdd:{me}")
+        assert "admin emassiz" in text(out, 60) and "allaqachon" not in text(out) and not app.is_admin(60)
+        old = db.test(1)["keys"]
+        await env.say(60, "1 D")
+        await env.say(60, data={**MS, "title": "9-dars"})
+        for data in ("gl", "s:1", "tdd:1", "k:1", "otn:1", "adm"):
+            assert not await env.tap(60, data)
+        assert db.test(1)["keys"] == old and len(db.tests()) == 1
+        assert "ishlatilgan" in text(await env.say(60, f"/start {code}")) and not app.is_admin(60)
+        assert "ishlatilgan" in text(await env.say(60, f"/start {link}")) and not db.parents(2)
+        assert "Ulandingiz" in text(await env.say(70, f"/start {keep}"))        # bosh admin bergan ota-ona havolasi ishlayveradi
+        # ota-ona admin bo‘lsa, admin menyusi chiqadi
+        await new_admin(env, 70)
+        assert B_TESTS in keys(await env.say(70, "/start"), 70)
+        out = await env.say(ADMIN, "/adminlar")
+        assert "admdd" not in str(out) and len(db.extra_admins()) == 1
+    run(go())
+
+
+def test_extra_admin_on_page(tmp_path):
+    """Sahifa: qo‘shimcha admin hammasini ko‘radi, admin amallari qo‘lda yasalgan so‘rovda ham o‘tmaydi, olib tashlangani darrov yopiladi."""
+    async def go():
+        from aiohttp import ClientSession
+        from bot import panel
+        env = Env(tmp_path)
+        await setup(env)
+        env.app.cfg.panel_url = "https://panel.uz"
+        run_ = await panel.start(env.app, "127.0.0.1", 0)
+        _, out = await new_admin(env, 60)
+        assert [m.chat_id for m in out if type(m).__name__ == "SetChatMenuButton" and m.menu_button.type == "web_app"] == [60]
+        await new_admin(env, 62)
+        async with ClientSession() as ses:
+            async def call(u, op, auth=None, **kw):
+                async with ses.post(f"http://127.0.0.1:{run_.addresses[0][1]}/api", json={"op": op, **kw}, headers={"X-Init": auth or init_data(u)}) as r:
+                    return r.status, await r.json()
+            me, other = (env.db.admin_by_tg(u)["id"] for u in (60, 62))
+            held = init_data(60)        # ochiq turgan sahifaning imzosi
+            x = (await call(60, "home", held))[1]["ok"]
+            assert x["main"] is False and x["groups"] and (await call(ADMIN, "home"))[1]["ok"]["main"] is True
+            assert (await call(60, "card", held, sid=1))[0] == 200 and (await call(60, "group_new", held, name="Yangi"))[0] == 200
+            for op, kw in (("admin_list", {}), ("admin_link", {}), ("admin_cancel", {}), ("admin_del", {"aid": other}), ("admin_del", {"aid": me}),
+                           ("admin_link", {"uid": ADMIN}), ("main_op", {}), ("go", {}), ("who", {})):
+                st, d = await call(60, op, held, **kw)
+                assert st == 400 and set(d) == {"error"}, op
+            assert len(env.db.extra_admins()) == 2 and env.db.admin_waiting() == 0
+            # imzodagi raqamni bosh adminnikiga almashtirish
+            assert (await call(60, "admin_list", held.replace("%22id%22%3A+60", f"%22id%22%3A+{ADMIN}")))[0] == 403
+            k = len(env.s.sent)
+            assert (await call(ADMIN, "admin_link"))[0] == 200 and "start=a_" in text(env.s.sent[k:], ADMIN)
+            d = (await call(ADMIN, "admin_list"))[1]["ok"]
+            assert len(d["rows"]) == 2 and d["waiting"] == 1 and "tg_id" not in str(d) and "code" not in str(d)
+            # olib tashlandi: sahifasi ochiq turgan bo‘lsa ham hech narsa ololmaydi
+            k = len(env.s.sent)
+            assert (await call(ADMIN, "admin_del", aid=me))[0] == 200
+            assert any(type(m).__name__ == "SetChatMenuButton" and m.chat_id == 60 and m.menu_button.type == "default" for m in env.s.sent[k:])
+            for op, kw in (("home", {}), ("card", {"sid": 1}), ("delete_test", {"tid": 1}), ("upload", {"items": []})):
+                assert (await call(60, op, held, **kw))[0] == 403
+            assert (await call(ADMIN, "admin_del", aid=me))[0] == 400 and (await call(ADMIN, "admin_del", aid=999))[0] == 400
+            assert (await call(62, "home"))[0] == 200
+        await run_.cleanup()
+        # bot qayta yonsa, tugma qolgan adminlarga qo‘yiladi
+        k = len(env.s.sent)
+        await (await panel.start(env.app, "127.0.0.1", 0)).cleanup()
+        assert {m.chat_id for m in env.s.sent[k:]} == {ADMIN, 62}
     run(go())

@@ -11,8 +11,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from . import grading as g
-from . import health, matn, parents, seed
-from .app import MARK, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
+from . import admins, health, matn, parents, seed
+from .app import MARK, B_ADMINS, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
 r = Router()
@@ -43,16 +43,18 @@ async def start(m: Message, command: CommandObject, state: FSMContext, app: App)
     grp = app.db.group_by_code(command.args)
     if (command.args or "").startswith("p_"):
         return await parents.join(m, command.args[2:], app)
-    if not st and not grp and app.db.children(m.from_user.id):
+    if (command.args or "").startswith("a_"):
+        return await admins.join(m, command.args[2:], app)
+    if not st and not grp and not app.is_admin(m.from_user.id) and app.db.children(m.from_user.id):
         return await m.answer(parents.about(app, m.from_user.id), reply_markup=parents.WEEK)
     if st:
         note = "Guruhni faqat ustoz o‘zgartiradi.\n\n" if grp and grp["id"] != st["group_id"] else ""
         return await m.answer(note + app.pending_text(st), reply_markup=app.menu(m.from_user.id))
-    if grp or m.from_user.id not in app.cfg.admins:
+    if grp or not app.is_admin(m.from_user.id):
         await m.answer("Assalomu alaykum! Testlarni ishlash uchun bir marta ro‘yxatdan o‘ting.")
         set_join(app, m.from_user.id, code=grp and grp["code"])
         return await next_step(m, m.from_user.id, app)
-    if m.from_user.id in app.cfg.admins:
+    if app.is_admin(m.from_user.id):
         return await m.answer(
             admin_help(app),
             reply_markup=app.menu(m.from_user.id))
@@ -111,7 +113,7 @@ async def next_step(m, tg, app):
 @r.message(F.contact)
 async def contact(m: Message, app: App):
     uid, st = m.from_user.id, app.db.by_tg(m.from_user.id)
-    if uid in app.cfg.admins and not st and not join(app, uid):
+    if app.is_admin(uid) and not st and not join(app, uid):
         return
     if m.contact.user_id != uid:
         return await m.answer("Bu boshqa odamning raqami. Pastdagi «📱» tugma orqali o‘z raqamingizni yuboring.")
@@ -120,7 +122,7 @@ async def contact(m: Message, app: App):
         app.db.x("UPDATE students SET phone=? WHERE id=?", phone, st["id"])
         return await m.answer("✅ Raqamingiz saqlandi.\n\n" + app.pending_text(st), reply_markup=app.menu(uid))
     set_join(app, uid, phone=phone)
-    await m.answer("✅ Raqam qabul qilindi.", reply_markup=app.menu(uid) if uid in app.cfg.admins else ReplyKeyboardRemove())
+    await m.answer("✅ Raqam qabul qilindi.", reply_markup=app.menu(uid) if app.is_admin(uid) else ReplyKeyboardRemove())
     await next_step(m, uid, app)
 
 
@@ -168,19 +170,19 @@ async def myid(m: Message):
 
 @r.message(Command("holat"))
 async def holat(m: Message, app: App):
-    if m.from_user.id in app.cfg.admins:
+    if app.is_admin(m.from_user.id):
         await m.answer(await health.text(app.bot))
 
 
 @r.message(Command("zaxira"))
 async def zaxira(m: Message, app: App):
-    if m.from_user.id in app.cfg.admins and not await app.backup(force=True):
+    if app.is_main(m.from_user.id) and not await app.backup(force=True):
         await m.answer("❌ Zaxira nusxa yuborilmadi, keyinroq urinib ko‘ring.")
 
 
 @r.message(Command("kalit"))
 async def kalit(m: Message, command: CommandObject, app: App):
-    if m.from_user.id not in app.cfg.admins:
+    if not app.is_admin(m.from_user.id):
         return
     try:
         await m.delete()
@@ -200,7 +202,7 @@ async def web_data(m: Message, state: FSMContext, app: App):
         kind = d["k"]
     except (ValueError, KeyError, TypeError):
         return await m.answer("Ma’lumot o‘qilmadi, qayta urinib ko‘ring.")
-    if kind == "test" and m.from_user.id in app.cfg.admins:
+    if kind == "test" and app.is_admin(m.from_user.id):
         from .admin import save_test, tell_new
         return tell_new(app, [await save_test(m, d, app)])
     if kind == "ans":
@@ -230,7 +232,7 @@ async def submit(m: Message, d, app: App):
     at = m.date.timestamp()     # xabar Telegramga yetib kelgan vaqt: bot kechiksa ham o‘quvchi zarar ko‘rmaydi
     items = app.db.agenda(st, min(at, time.time())) if st else []
     item = next((o for o in items if test and o["test_id"] == test["id"]), None)
-    if uid in app.cfg.admins and test and not item:
+    if app.is_admin(uid) and test and not item:
         return await preview(m, test, d, app)
     if not st:
         return await m.answer("Avval ro‘yxatdan o‘ting: /start ni bosing.")
@@ -298,7 +300,7 @@ async def submit(m: Message, d, app: App):
     group, o = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)], app.db.open_(test["id"], st["group_id"])
     if ok and not (o and o["closed_at"]) and all(app.db.passed(test, s["id"]) for s in group):
         k = f"{test['id']}:{st['group_id']}"
-        for a in app.cfg.admins:
+        for a in app.admins():
             await app.send(a, f"🎉 <b>{e(g.name(test))}</b>: «{e(app.db.group(st['group_id'])['name'])}» guruhida "
                               f"hamma {g.PASS}% dan o‘tdi ({len(group)} kishi).",
                            reply_markup=ikb([("Yakunlash va hisobot", f"end:{k}") if o else ("📊 Hisobot", f"r:{k}")]))
@@ -307,17 +309,17 @@ async def submit(m: Message, d, app: App):
 @r.message(StateFilter(None), F.text, ~F.text.startswith("/"))
 async def join_name(m: Message, app: App):
     uid, j = m.from_user.id, join(app, m.from_user.id)
-    admin = uid in app.cfg.admins
+    admin = app.is_admin(uid)
     if app.db.by_tg(uid) or (admin and not j):
         raise SkipHandler
-    if admin and m.text in (B_TESTS, B_GROUPS, B_REPORT, OLD_TESTS):
+    if admin and m.text in (B_TESTS, B_GROUPS, B_REPORT, B_ADMINS, OLD_TESTS):
         app.db.drop(f"join:{uid}")
         raise SkipHandler       # ustoz menyuni bosdi: ism emas
     if not j and app.db.children(uid):      # ota-ona yozdi: undan ro‘yxatdan o‘tish so‘ralmaydi
         return await m.answer(parents.about(app, uid), reply_markup=parents.WEEK)
     if j.get("phone") and not j.get("name"):
         name = " ".join(m.text.split())
-        if name in (B_TESTS, B_GROUPS, B_STATS, B_REPORT, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
+        if name in (B_TESTS, B_GROUPS, B_STATS, B_REPORT, B_ADMINS, OLD_TESTS) or not name[0].isalpha() or len(name.split()) < 2 or len(name) > 60:
             return await m.answer("Familiya va ismingizni to‘liq yozing (masalan: Karimova Malika).")
         set_join(app, uid, name=name)
     await next_step(m, uid, app)

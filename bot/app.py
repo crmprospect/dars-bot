@@ -16,9 +16,9 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "11"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "12"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
-B_REPORT = "📊 Hisobot"
+B_REPORT, B_ADMINS = "📊 Hisobot", "🔑 Adminlar"
 MARK = "\n\n\0"             # natija matnida mavzular tahlilining o‘rni: rasm ketsa bo‘sh qoladi, ketmasa matn bo‘lib yoziladi
 BACKUPS = 14               # serverda shuncha kunlik nusxa turadi
 OLD_TESTS = "⏰ Muddat va natijalar"     # avvalgi menyu tugmasi, eski klaviaturalarda qolgan
@@ -49,6 +49,17 @@ class App:
         self.tasks.discard(t)
         if not t.cancelled() and t.exception():
             log.error("fon ishida xato", exc_info=t.exception())
+
+    # ---- adminlar: bosh admin .env da (ADMIN_IDS), qo‘shimchalari bazada
+    def is_main(self, uid) -> bool:
+        return uid in self.cfg.admins
+
+    def is_admin(self, uid) -> bool:
+        return self.is_main(uid) or self.db.is_admin(uid)
+
+    def admins(self) -> list[int]:
+        """Hisobot va xabarlar boradigan hamma admin."""
+        return list(dict.fromkeys([*self.cfg.admins, *(x["tg_id"] for x in self.db.extra_admins())]))
 
     def link(self, grp):
         return f"https://t.me/{self.username}?start={grp['code']}"
@@ -96,7 +107,7 @@ class App:
     def menu(self, tg_id, lesson=None):
         rows, retry = [], ()
         st = self.db.by_tg(tg_id)
-        admin = tg_id in self.cfg.admins
+        admin = self.is_admin(tg_id)
         if admin:       # ustoz istalgan titulni ochib ko‘ra oladi
             ls = self.lessons()
             live = {o["test_id"] for o in self.db.opens() if not o["closed_at"]}
@@ -119,6 +130,8 @@ class App:
             rows.append([KeyboardButton(text=B_TESTS), KeyboardButton(text=B_REPORT)])
             rows.append([KeyboardButton(text=B_GROUPS), KeyboardButton(text=B_NEW, web_app=WebAppInfo(
                 url=f"{self.cfg.web_url}ustoz.html?v={WEB_VERSION}"))])
+            if self.is_main(tg_id):
+                rows.append([KeyboardButton(text=B_ADMINS)])
         elif st:
             if not st["phone"]:
                 rows.append([KeyboardButton(text=B_PHONE, request_contact=True)])
@@ -284,6 +297,8 @@ class App:
         if t:
             sts = [s for s in sts if self.db.applies(t, s)]
         for st in sts:
+            if not self.is_admin(chat_id):      # shu orada olib tashlandi
+                return
             await (self.send_one(chat_id, st, t, cache) if t else self.send_student(chat_id, st, days, cache))
             await asyncio.sleep(0.3)
         await self.send(chat_id, f"✅ {len(sts)} ta o‘quvchining hisoboti tayyor. Har birini o‘z ota-onasiga yo‘naltiring.")
@@ -306,7 +321,7 @@ class App:
         if not self.db.x("UPDATE opens SET closed_at=? WHERE test_id=? AND group_id=? AND closed_at IS NULL",
                          time.time(), tid, gid).rowcount:
             return
-        for a in self.cfg.admins:
+        for a in self.admins():
             await self.send(a, f"🔒 <b>{e(g.name(t))}</b>, {e(grp['name'])}: {why}. "
                                "Quyidagi natijalarni guruhga yo‘naltirishingiz mumkin.")
             await self.send_report(a, tid, gid)
@@ -342,11 +357,11 @@ class App:
         title = f"<b>{e(g.name(t))}</b>"
         if not self.db.fully_closed(tid):
             names = ", ".join(e(self.db.group(i)["name"]) for i in done)
-            for a in self.cfg.admins:
+            for a in self.admins():
                 await self.send(a, f"🔒 {title}, {names}: {why}. Rasch natijasi qolgan guruhlar ham tugatgach hisoblanadi.")
             return
         x = exam.build(self.db, t)
-        for a in self.cfg.admins:
+        for a in self.admins():
             await self.send(a, f"🎓 {title}: {why}. Quyidagi natijalarni guruhga yo‘naltirishingiz mumkin.")
             await self.send_exam(a, x)
         for o in self.db.opens(tid=tid):
@@ -373,7 +388,7 @@ class App:
                 continue
             x = exam.build(self.db, t)
             names = ", ".join(e(self.db.student(i)["name"]) for i in sids)
-            for a in self.cfg.admins:
+            for a in self.admins():
                 await self.send(a, f"🎓 <b>{e(g.name(t))}</b>: muddatida yuborilgan, lekin kechikib yetgan javob qo‘shildi ({names}). "
                                    "Natijalar qayta hisoblandi, boshqalarning balli ham biroz o‘zgargan bo‘lishi mumkin.")
                 await self.send_exam(a, x)
@@ -465,7 +480,7 @@ class App:
         for old in sorted(d.glob("dars-*.db"))[:-BACKUPS]:
             old.unlink()
         ok = False
-        for a in self.cfg.admins:
+        for a in self.cfg.admins:      # butun baza faqat bosh adminga boradi
             try:
                 await self.bot.send_document(a, BufferedInputFile(data, f"dars-{day}.db"), disable_notification=not force, caption=(
                     "🗄 Zaxira nusxa. Server buzilsa, natijalar shu fayldan tiklanadi.\n"

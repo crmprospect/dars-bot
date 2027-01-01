@@ -19,14 +19,14 @@ DAY, HOUR = 6, 19               # yakshanba, 19:00
 WEEK = ikb([("📊 7 kunlik hisobot", "week")])
 
 
-def link(app, sid) -> str:
-    return f"https://t.me/{app.username}?start=p_{app.db.parent_code(sid)}"
+def link(app, sid, by) -> str:
+    return f"https://t.me/{app.username}?start=p_{app.db.parent_code(sid, by)}"
 
 
-def invite(app, s) -> str:
+def invite(app, s, by) -> str:
     """Ustoz ota-onaga yo‘naltiradigan tayyor xabar."""
     return (f"Assalomu alaykum! <b>{e(s['name'])}</b>ning test natijalari Telegramingizga kelib turishi uchun "
-            f"shu havolani bosing, keyin «Start» tugmasini bosing:\n{link(app, s['id'])}")
+            f"shu havolani bosing, keyin «Start» tugmasini bosing:\n{link(app, s['id'], by)}")
 
 
 # ---------------- ota-ona tomoni
@@ -39,7 +39,7 @@ def about(app, tg) -> str:
 async def join(m, code, app: App):
     """/start p_… : havola bir kishiga ishlaydi."""
     u = m.from_user
-    if u.id in app.cfg.admins:      # ustoz havolani bosib ko‘rsa, u ishlatilib qolmasin
+    if app.is_admin(u.id):      # ustoz havolani bosib ko‘rsa, u ishlatilib qolmasin
         return await m.answer("Bu havola ota-ona uchun. Uni ota-onaga yuboring, siz bossangiz ishlatilmaydi.")
     sid = app.db.link_parent(code, u.id, u.full_name + (f" (@{u.username})" if u.username else ""))
     if not sid:
@@ -47,7 +47,7 @@ async def join(m, code, app: App):
     s = app.db.student(sid)
     st = app.db.by_tg(u.id)
     await m.answer("✅ Ulandingiz.\n\n" + about(app, u.id), reply_markup=WEEK)
-    for a in app.cfg.admins:
+    for a in app.admins():
         await app.send(a, f"👨‍👩‍👧 {e(u.full_name)}{f' (@{u.username})' if u.username else ''} <b>{e(s['name'])}</b>ga ota-ona bo‘lib ulandi."
                        + (" Bu o‘quvchi ro‘yxatdan o‘tgan Telegramning o‘zi: endi haftalik hisobot ham shu yerga boradi." if st and st["id"] == sid else
                           f" Bu Telegram «{e(st['name'])}» ismli o‘quvchiniki, tekshirib ko‘ring." if st else ""),
@@ -105,7 +105,7 @@ async def weekly(app, now=None):
         n += bool(await app.send_student(p["tg_id"], app.db.student(p["student_id"]), 7, cache, end))
         await asyncio.sleep(0.3)
     if n:
-        for a in app.cfg.admins:
+        for a in app.admins():
             await app.send(a, f"👨‍👩‍👧 7 kunlik hisobot {n} ta ota-onaga yuborildi.")
     return True
 
@@ -127,7 +127,7 @@ async def c_page(c: CallbackQuery, app: App):
 @r.callback_query(F.data.startswith("otn:"))
 async def c_new(c: CallbackQuery, app: App):
     await c.answer("Keyingi xabarni ota-onaga yo‘naltiring")
-    await c.message.answer(invite(app, app.db.student(ints(c)[0])))
+    await c.message.answer(invite(app, app.db.student(ints(c)[0]), c.from_user.id))
 
 
 @r.callback_query(F.data.startswith("otd:"))
@@ -167,6 +167,8 @@ async def c_group_all(c: CallbackQuery, app: App):
 
 async def send_links(app, uid, left):
     for s in left:
-        await app.send(uid, invite(app, s))
+        if not app.is_admin(uid):       # shu orada olib tashlandi
+            return
+        await app.send(uid, invite(app, s, uid))
         await asyncio.sleep(0.3)
     await app.send(uid, f"✅ {len(left)} ta havola tayyor. Har birini o‘z ota-onasiga yo‘naltiring, havola bir kishiga ishlaydi.")

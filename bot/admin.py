@@ -18,7 +18,7 @@ from .app import B_GROUPS, B_REPORT, B_TESTS, OLD_TESTS, App, e, ikb
 
 class IsAdmin(BaseFilter):
     async def __call__(self, ev, app: App):
-        return ev.from_user.id in app.cfg.admins
+        return app.is_admin(ev.from_user.id)
 
 
 r = Router()
