@@ -41,7 +41,10 @@ Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `pyth
 - Mavzu natijasi 60% dan past bo‘lsa, kamchilik hisoblanadi (`WEAK`, `bot/grading.py`).
 - Kalit tuzatilsa, hamma urinish yangi kalit bilan qayta hisoblanadi va eng yaxshisi qayta tanlanadi. Javoblari saqlanmagan eski urinishlar (2026-12-31 gacha) avvalgi foizida qoladi.
 - Guruhdan chiqarilgan o‘quvchining natijalari saqlanadi: «↩️ Qaytarish» yoki o‘zi qayta ro‘yxatdan o‘tishi bilan tiklanadi.
-- Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
+- Zaxira: har kuni 03:00 dan keyin bazaning nusxasi `data/zaxira/` ga (14 kunlik) va ustozning Telegramiga yuboriladi; `/zaxira` darrov yuboradi. Tiklash: `touch ~/dars-bot/.pauza` (aks holda kuzatuv botni o‘zi yoqadi, oxirida o‘chiriladi), botni to‘xtatib (`docker compose stop`), `data/dars.db-wal` va `data/dars.db-shm` ni o‘chirib, nusxani `data/dars.db` nomi bilan qo‘ying va botni yoqing.
+
+## Kuzatuv
+`deploy/watch.sh` har 3 daqiqada botni tekshiradi: to‘xtagan yoki qotib qolgan bo‘lsa (`data/alive` belgisi: bot tirikligi va Telegramdan oxirgi yangilik vaqti), `dars-bot` ni qayta yoqadi va bosh adminga yozadi; yordam bermasa, 30 daqiqada bir urinadi va 6 soatda bir aytadi. Holati `~/.dars-watch/` da. Butun server o‘chsa, faqat yonganidan keyin aytadi.
 
 ## Tuzilishi
 `bot/progress.py` hisobot bo‘limi, `bot/parents.py` ota-onalar (bir kishilik havola, har test natijasi, yakshanba 19:00 da 7 kunlik hisobot), `bot/matn.py` matnli testlar (`docs/matn.html` sahifasida ochiladi: matn `docs/m/` da shifrlangan, kaliti faqat bot tugmasida, javobni bot tekshiradi; `tools/matn_sahifa.py` tayyorlaydi), `docs/` titul va ustoz sahifasi (Render static site, serversiz: https://dars-bot-titul.onrender.com), `bot/` aiogram boti. Sahifa javobni `Telegram.WebApp.sendData` orqali botga xabar qilib yuboradi, shuning uchun serverda domen va ochiq port kerak emas. Titul faqat klaviaturadagi tugmadan ochilganda ishlaydi. Sahifa o‘zgarsa, `bot/app.py` dagi `WEB_VERSION` ni oshiring.

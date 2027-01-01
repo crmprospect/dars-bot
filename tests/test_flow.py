@@ -84,8 +84,8 @@ class Env:
 
 
 def ENVDP(app):
-    from bot import admin, admins, matn, parents, student
-    for r in (admins.r, parents.r, parents.own, matn.r, admin.r, student.r):
+    from bot import admin, admins, joins, matn, parents, student
+    for r in (admins.r, joins.r, parents.r, parents.own, matn.r, admin.r, student.r):
         r._parent_router = None
     return dispatcher(app)
 
@@ -1721,6 +1721,7 @@ def test_deadline_warning(tmp_path, monkeypatch):
         ck = Clock(monkeypatch, tz, 2027, 1, 4, 9, 0)
         await setup(env, "11-A", "11-B")
         db.add_student(2, "Boshqa Guruh", 20)
+        db.drop("joins:new")
         a, b = (db.add_test(f"{n}-namuna", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]]) for n in (1, 2))
         ex = db.add_test("Sertifikat 1", ["4"] * 4, list("ABCD"), [[1, 4, "Imlo"]], exam=True)
         due = dt.datetime(2027, 1, 4, 23, 59, 59, tzinfo=tz).timestamp()
@@ -1828,5 +1829,106 @@ def test_main_admin_hears_about_deletions(tmp_path):
             r["keys"] = ["B" if old[0] == "A" else "A", *old[1:]]
             saw(await page(uid, "upload", items=[reading_test(1), r]), "1 ta matnning", "2-ilmiy matn")
             await page(uid, "upload", items=[reading_test(2)])
+    run(go())
+
+
+def test_new_student_is_reported(tmp_path, monkeypatch):
+    """Yangi o‘quvchi: 1 daqiqada bitta xabar, sinf birdan kirsa bitta ro‘yxat; bloklangan begona qayta kira olmaydi."""
+    async def go():
+        from bot import joins
+        env = Env(tmp_path)
+        db, app = env.db, env.app
+        ck = Clock(monkeypatch, app.cfg.tz, 2027, 1, 4, 12, 0)
+        await setup(env, "11-A", "11-B")
+        await new_admin(env, 60)
+        code = db.group(1)["code"]
+
+        async def flush(sec):
+            ck.now += dt.timedelta(seconds=sec)
+            app.db = DB(tmp_path / "t.db")       # bot qayta yonsa ham yo‘qolmaydi
+            k = len(env.s.sent)
+            await joins.flush(app)
+            await joins.flush(app)
+            return env.s.sent[k:]
+
+        async def enter(uid, name, start="/start", group=None):
+            await env.say(uid, start)
+            await env.phone(uid)
+            out = await env.say(uid, name)
+            return await env.tap(uid, f"gr:{group}") if group else out
+        keys = lambda m: [b.callback_data for r in m.reply_markup.inline_keyboard for b in r]  # noqa: E731
+        # ro‘yxatdagi ikki o‘quvchi ulandi
+        assert not await flush(50)
+        out = await flush(11)
+        assert [m.chat_id for m in out] == [ADMIN, 60] and "2 ta yangi" in text(out, ADMIN) and text(out, ADMIN).count("ro‘yxatingizda bor edi") == 2 and "havolasisiz" not in text(out)
+        assert not await flush(600)
+        # begona: havolasiz kirib, guruhni o‘zi tanladi
+        await enter(70, "Begona Odam", group=1)
+        out = await flush(61)
+        sid = db.by_tg(70)["id"]
+        assert "Begona Odam" in text(out, 60) and "+9989070" in text(out, ADMIN) and "11-A" in text(out) and "havolasisiz" in text(out) and keys(out[0]) == [f"jn:{sid}"] and not out[0].disable_notification
+        for who in (70, 10):
+            assert not await env.tap(who, f"jn:{sid}") and not await env.tap(who, f"jb:{sid}")
+        out = await env.tap(60, f"jn:{sid}")
+        assert keys(out[-1]) == [f"jb:{sid}", f"jk:{sid}", "jx"] and db.by_tg(70)
+        out = await env.tap(60, f"jb:{sid}")
+        assert not db.by_tg(70) and "blokladi" in text(out, ADMIN) and "🔔" in text(out, ADMIN)
+        assert "allaqachon" in str(await env.tap(ADMIN, f"jn:{sid}")) and "allaqachon" in text(await env.tap(ADMIN, f"jb:{sid}"))
+        # qayta kira olmaydi: start, havola, eski tugma, boshqa Telegramdan shu raqam
+        for t in ("/start", f"/start {code}", "salom", "Begona Odam"):
+            assert "ro‘yxatdan o‘ta olmaysiz" in text(await env.say(70, t)), t
+        await env.phone(70)
+        await env.tap(70, "gr:1")
+        await env.say(71, f"/start {code}")
+        m = env.msg(71).model_copy(update={"contact": Contact(phone_number="9989070", first_name="U", user_id=71)})
+        assert "ro‘yxatdan o‘ta olmaysiz" in text(await env.feed(Update(update_id=env.n, message=m)))
+        assert not db.by_tg(70) and not db.by_tg(71) and not await flush(600)
+        # blokdan chiqarish
+        assert "jl" in str(await env.say(ADMIN, B_GROUPS))
+        out = await env.tap(ADMIN, "jl")
+        assert "Begona Odam" in str(out)
+        await env.tap(ADMIN, f"ju:{db.blocked_all()[0]['id']}")
+        assert not db.blocked_all() and "jl" not in str(await env.tap(ADMIN, "gl"))
+        await enter(70, "Begona Odam", f"/start {code}")
+        out = await flush(61)
+        assert "avval ham shu botda" in text(out) and "havolasisiz" not in text(out)
+        # faqat chiqarish: o‘zi qayta kira oladi; bloklab, «Qaytarish» bosilsa blok ham ketadi
+        await env.tap(ADMIN, f"jk:{sid}")
+        assert not db.by_tg(70) and not db.blocked_all()
+        await enter(70, "Begona Odam", f"/start {code}")
+        await env.tap(ADMIN, f"jb:{sid}")
+        await env.tap(ADMIN, f"sr:{sid}")
+        assert db.by_tg(70) and not db.blocked_all()
+        await flush(600)
+        # 25 kishilik sinf 4 daqiqada: har adminga bir necha xabar, 25 ta emas
+        out = []
+        for i in range(25):
+            await enter(100 + i, f"Sinf Bola{chr(97 + i)}", f"/start {code}")
+            out += await flush(10)
+        out += await flush(61)
+        mine = [m for m in out if m.chat_id == ADMIN]
+        assert len(mine) <= 3 and sum(len(keys(m)) for m in mine) == 25 and max(len(keys(m)) for m in mine) <= joins.PAGE
+        # tunda ovozsiz; xabargacha chiqarilgan o‘quvchi kirmaydi
+        ck.to(2027, 1, 5, 2, 0)
+        await enter(200, "Tungi Mehmon", f"/start {code}")
+        await enter(201, "Ketgan Mehmon", f"/start {code}")
+        db.remove(db.by_tg(201)["id"])
+        out = await flush(61)
+        assert out[0].disable_notification and "Ketgan" not in text(out) and "👤" in text(out)
+        # aloqa uzildi: ikkinchi adminga keyin boradi, birinchisiga qaytarilmaydi
+        await enter(202, "Yangi Mehmon", f"/start {code}")
+        real, got, down = joins.deliver, [], [60]
+
+        async def flaky(app_, uid, t, **kw):
+            if uid in down:
+                return False
+            got.append(uid)
+            return await real(app_, uid, t, **kw)
+        monkeypatch.setattr(joins, "deliver", flaky)
+        await flush(61)
+        assert got == [ADMIN]
+        down.clear()
+        await flush(15)
+        assert got == [ADMIN, 60]
     run(go())
 

@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS parents(
 -- qo‘shimcha adminlar: havola (code) bosilgach tg_id yoziladi va havola boshqa ishlamaydi. Bosh admin bu yerda emas, .env da
 CREATE TABLE IF NOT EXISTS admins(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, created REAL NOT NULL, tg_id INTEGER UNIQUE, name TEXT, joined REAL);
+-- ro‘yxatdan o‘ta olmaydigan begonalar: Telegrami yoki raqami bo‘yicha
+CREATE TABLE IF NOT EXISTS blocked(id INTEGER PRIMARY KEY, tg_id INTEGER, phone TEXT, name TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
@@ -187,11 +189,23 @@ class DB:
         """Guruhdan chiqaradi. Natijalari saqlanadi, qaytsa tiklanadi."""
         self.x("UPDATE students SET was_tg=COALESCE(tg_id, was_tg), tg_id=NULL, active=0 WHERE id=?", sid)
 
+    def block(self, s):
+        """Begona: shu Telegram va shu raqam qayta ro‘yxatdan o‘tmaydi."""
+        self.x("DELETE FROM blocked WHERE tg_id=? OR phone=?", s["tg_id"], s["phone"])
+        self.x("INSERT INTO blocked(tg_id,phone,name,at) VALUES(?,?,?,?)", s["tg_id"], s["phone"], s["name"], time.time())
+
+    def is_blocked(self, tg, phone=None) -> bool:
+        return bool(self.one("SELECT 1 FROM blocked WHERE tg_id=? OR phone=?", tg, phone))
+
+    def blocked_all(self) -> list:
+        return self.all("SELECT * FROM blocked ORDER BY id DESC")
+
     def restore(self, sid) -> bool:
         """Ustoz «Qaytarish»ni bosdi: o‘quvchi avvalgi guruhiga natijalari bilan qaytadi."""
         s = self.student(sid)
         if not s or s["active"] or not self.group(s["group_id"])["active"]:
             return False
+        self.x("DELETE FROM blocked WHERE tg_id=? OR phone=?", s["was_tg"], s["phone"])
         tg = s["was_tg"] if s["was_tg"] and not self.by_tg(s["was_tg"]) else None
         self.x("UPDATE students SET active=1, tg_id=?, linked=? WHERE id=?", tg, time.time(), sid)
         return True

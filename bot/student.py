@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from . import grading as g
-from . import admins, health, matn, parents, seed
+from . import admins, health, joins, matn, parents, seed
 from .app import MARK, B_ADMINS, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
@@ -51,8 +51,10 @@ async def start(m: Message, command: CommandObject, state: FSMContext, app: App)
         note = "Guruhni faqat ustoz o‘zgartiradi.\n\n" if grp and grp["id"] != st["group_id"] else ""
         return await m.answer(note + app.pending_text(st), reply_markup=app.menu(m.from_user.id))
     if grp or not app.is_admin(m.from_user.id):
+        if app.db.is_blocked(m.from_user.id) and not app.is_admin(m.from_user.id):
+            return await refused(m, app)
         await m.answer("Assalomu alaykum! Testlarni ishlash uchun bir marta ro‘yxatdan o‘ting.")
-        set_join(app, m.from_user.id, code=grp and grp["code"])
+        set_join(app, m.from_user.id, code=grp and grp["code"], link=bool(grp))
         return await next_step(m, m.from_user.id, app)
     if app.is_admin(m.from_user.id):
         return await m.answer(
@@ -77,9 +79,17 @@ def admin_help(app):
     return "\n\n".join(out)
 
 
+async def refused(m, app):
+    """Ustoz bloklagan odam: savollar boshlanmaydi."""
+    app.db.drop(f"join:{m.chat.id}")
+    await m.answer("Siz ro‘yxatdan o‘ta olmaysiz. Bu xato bo‘lsa, ustozga ayting.", reply_markup=ReplyKeyboardRemove())
+
+
 async def next_step(m, tg, app):
     """Yetishmayotgan keyingi ma’lumotni so‘raydi; hammasi bo‘lsa, ro‘yxatga oladi."""
     j = join(app, tg)
+    if app.db.is_blocked(tg, j.get("phone")) and not app.is_admin(tg):
+        return await refused(m, app)
     if not j.get("phone"):
         return await ask_phone(m)
     if not j.get("name"):
@@ -107,6 +117,7 @@ async def next_step(m, tg, app):
         app.db.x("UPDATE students SET tg_id=?, phone=?, start=?, linked=? WHERE id=?", tg, j["phone"], n, time.time(), same["id"])
     else:
         app.db.add_student(grp["id"], j["name"], tg, phone=j["phone"])
+    joins.add(app, app.db.by_tg(tg)["id"], ("b" if back else "r" if same else "") + ("" if j.get("link") else "x"))
     await joined(m, app, tg)
 
 

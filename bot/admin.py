@@ -50,7 +50,12 @@ def ints(c):
 # ---------------- guruhlar
 def groups_view(app):
     rows = [[(f"{x['name']} ({len(app.db.students(x['id']))})", f"g:{x['id']}")] for x in app.db.groups()]
-    return ("Guruhni tanlang:" if rows else "Hali guruh yo‘q."), ikb(*rows, [("➕ Yangi guruh", "gnew")])
+    return ("Guruhni tanlang:" if rows else "Hali guruh yo‘q."), ikb(*rows, [("➕ Yangi guruh", "gnew")], black(app))
+
+
+def black(app):
+    n = len(app.db.blocked_all())
+    return [(f"🚫 Bloklanganlar: {n}", "jl")] if n else []
 
 
 def group_view(app, gid):
@@ -64,7 +69,7 @@ def group_view(app, gid):
                      [("👨‍👩‍👧 Ota-onalarni ulash", f"otg:{gid}")] if st else [],
                      [("🎚 Darajalar", f"lv:{gid}"), ("✏️ Guruh nomi", f"gn:{gid}")],
                      [(f"🚩 Yangi o‘quvchi {app.db.newcomer(gid)}-darsdan boshlaydi", f"gf:{gid}")] if app.db.lessons() else [],
-                     [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")])
+                     [] if st else [("🗑 Guruhni o‘chirish", f"gd:{gid}")], [("⬅️ Guruhlar", "gl")], black(app) if len(app.db.groups()) == 1 else [])
 
 
 @r.message(F.text == B_GROUPS)

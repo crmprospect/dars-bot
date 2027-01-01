@@ -1,4 +1,5 @@
-"""/holat: javob nega sekin ekanini ko‘rsatadi (Telegram aloqasi, kutilish, server yuklamasi)."""
+"""Bot tirikligi belgisi (data/alive, deploy/watch.sh o‘qiydi) va /holat: javob nega sekin ekanini ko‘rsatadi (Telegram aloqasi, kutilish, server yuklamasi)."""
+import asyncio
 import logging
 import os
 import re
@@ -6,11 +7,37 @@ import time
 from collections import deque
 
 from aiogram import BaseMiddleware
+from aiogram.client.session.middlewares.base import BaseRequestMiddleware
+from aiogram.methods import GetUpdates
 
 START = time.time()
 waits = deque(maxlen=30)        # xabar yuborilganidan bot olguncha o‘tgan soniya
 works = deque(maxlen=30)        # bot ichida ishlangan soniya
 fails = deque(maxlen=200)       # Telegramdan yangilik olishdagi uzilishlar: (vaqt, matn)
+
+
+polled = 0                      # Telegramdan oxirgi marta yangilik olingan vaqt; 0: yongandan beri hali olinmagan
+
+
+class Polled(BaseRequestMiddleware):
+    async def __call__(self, make_request, bot, method):
+        global polled
+        res = await make_request(bot, method)
+        if isinstance(method, GetUpdates):
+            polled = time.time()
+        return res
+
+
+async def beat(path, every=20):
+    """«hozir oxirgi_yangilik»: bot qotib qolsa, yangilanmay qoladi."""
+    while True:
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(f"{int(time.time())} {int(polled)}\n")
+            tmp.replace(path)
+        except OSError as ex:
+            logging.getLogger("dars").warning("tiriklik belgisi yozilmadi: %s", ex)
+        await asyncio.sleep(every)
 
 
 class Timing(BaseMiddleware):

@@ -8,7 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import ErrorEvent, LinkPreviewOptions
 
-from . import admin, admins, config, health, matn, panel, parents, seed, student
+from . import admin, admins, config, health, joins, matn, panel, parents, seed, student
 from .app import App
 from .db import DB
 
@@ -27,7 +27,7 @@ def dispatcher(app: App) -> Dispatcher:
     dp = Dispatcher(app=app)
     dp.update.outer_middleware(health.Timing())
     dp.errors.register(on_error)
-    dp.include_routers(admins.r, parents.r, parents.own, matn.r, student.r, admin.r)
+    dp.include_routers(admins.r, joins.r, parents.r, parents.own, matn.r, student.r, admin.r)
     return dp
 
 
@@ -38,6 +38,7 @@ async def main():
     bot = Bot(cfg.token, default=DefaultBotProperties(
         parse_mode=ParseMode.HTML, link_preview=LinkPreviewOptions(is_disabled=True)))
     app = App(cfg, DB(cfg.data_dir / "dars.db"), bot)
+    bot.session.middleware(health.Polled())
     app.username = (await bot.me()).username
     if not cfg.admins:
         logging.warning("ADMIN_IDS bo‘sh: botga /myid yozing va raqamni .env ga kiriting")
@@ -45,6 +46,7 @@ async def main():
     if new:
         for a in app.admins():
             await app.send(a, "📚 Yangi testlar tayyor: " + html.escape(seed.short(new)) + ". Dars testlari navbati yetgan o‘quvchilarga o‘zi ochiladi, qolganini «📝 Testlar» bo‘limida siz ochasiz.", reply_markup=app.menu(a))
+    app.spawn(health.beat(cfg.data_dir / "alive"))
     app.spawn(app.scheduler())
     app.spawn(panel.start(app))
     await dispatcher(app).start_polling(bot)

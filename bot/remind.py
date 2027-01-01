@@ -175,7 +175,8 @@ async def deadlines(app: App, now: dt.datetime) -> bool:
 
 async def tick(app: App, now=None):
     now = now or dt.datetime.fromtimestamp(time.time(), app.cfg.tz)
-    for f in (deadlines, nudge, weekly):
+    from . import joins
+    for f in (lambda app, _: joins.flush(app), deadlines, nudge, weekly):
         try:
             await f(app, now)
         except Exception:       # bittasidagi xato qolganini to‘xtatmasin
