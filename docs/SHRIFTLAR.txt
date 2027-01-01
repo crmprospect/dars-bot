@@ -1,0 +1,3 @@
+kufi.woff2: Reem Kufi, Copyright 2015-2022 The Reem Kufi Project Authors (https://github.com/aliftype/reem-kufi)
+onest.woff2: Onest, Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
+Ikkalasi SIL Open Font License 1.1 bilan tarqatiladi: https://scripts.sil.org/OFL

@@ -7,6 +7,27 @@
 <title>Yangi test</title>
 <link rel="stylesheet" href="style.css?v=2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+// boshqaruv sahifasidan ochilganda o‘sha sahifaning rangi va harflari (docs/panel.css)
+if (new URLSearchParams(location.search).get("api")) {
+  const w = window.Telegram && Telegram.WebApp;
+  document.documentElement.className = "koshin" + ((w && w.platform !== "unknown" && w.colorScheme ? w.colorScheme === "dark" : matchMedia("(prefers-color-scheme:dark)").matches) ? " tun" : "");
+}
+</script>
+<style>
+@font-face{font-family:Kufi;src:url(kufi.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:Onest;src:url(onest.woff2) format("woff2");font-weight:100 900;font-display:swap}
+.koshin{--ink:#0a6674;--tint:#fdeecd;--rule:#dfe5ea;--lead:#14233b;--soft:#566378;--paper:#fff;--desk:#fff;--bad:#b3361c;--act:#1f3f9c;--on:#fff}
+.koshin.tun{--ink:#5fd0d0;--tint:#3c3017;--rule:#2d404d;--lead:#e8f0f2;--soft:#9db0bb;--paper:#0d1821;--desk:#0d1821;--bad:#ff9a80;--act:#9fb6ff;--on:#0d1821;color-scheme:dark}
+.koshin body{font-family:Onest,system-ui,sans-serif}.koshin .sheet{padding-top:0}
+.koshin h1{font:600 30px/1.15 Kufi,Onest,sans-serif;word-spacing:.16em;background:linear-gradient(#0a6674,#084f5c);color:#fff;margin:0 calc(50% - 50vw) 20px;padding:20px max(16px,calc(50vw - 414px)) 26px;position:relative}
+.koshin h1::after{content:"";position:absolute;left:0;right:0;bottom:0;height:6px;background:repeating-linear-gradient(90deg,#f5b82e 0 6px,transparent 6px 12px,#12a0aa 12px 30px,transparent 30px 36px)}
+.koshin h2{font:600 20px/1.2 Kufi,Onest,sans-serif;word-spacing:.16em;color:var(--lead)}
+.koshin input,.koshin select,.koshin textarea{background:var(--paper);border:1px solid #c9966c;min-height:48px}.koshin .q{padding-left:0}.koshin .q::before{content:none}.koshin .q:nth-child(10n+1):not(:first-child){border-top-width:1px}
+.koshin .b i{border:0;border-radius:0;width:42px;height:42px;background:#ecd3bb;color:#14233b;font-weight:600;clip-path:polygon(50% 0%,64.6% 14.6%,85.4% 14.6%,85.4% 35.4%,100% 50%,85.4% 64.6%,85.4% 85.4%,64.6% 85.4%,50% 100%,35.4% 85.4%,14.6% 85.4%,14.6% 64.6%,0% 50%,14.6% 35.4%,14.6% 14.6%,35.4% 14.6%)}
+.koshin .b[aria-pressed=true] i{background:#1f3f9c;color:#fff}.koshin.tun .b i{background:#3c3a3a;color:#e8f0f2}.koshin.tun .b[aria-pressed=true] i{background:#4466d6}
+.koshin .go{background:var(--act);color:var(--on);border-radius:6px}.koshin .alt{border:0;background:#8fa3b326;color:var(--lead);border-radius:6px;min-height:48px}.koshin .bar{border-top:1px solid var(--rule)}
+</style>
 </head>
 <body>
 <main class="sheet">

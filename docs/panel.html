@@ -6,19 +6,20 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>Boshqaruv</title>
-<link rel="stylesheet" href="style.css?v=4">
-<link rel="stylesheet" href="panel.css?v=1">
+<link rel="preload" href="kufi.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="panel.css?v=2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="bayt.js?v=1"></script>
 </head>
 <body>
 <header class="top"><div class="wrap" id="head"></div></header>
-<main class="wrap" id="main"><p class="empty">Ochilmoqda…</p></main>
+<main class="wrap page" id="main"></main>
 <nav class="nav" id="nav"></nav>
 <div id="toast" popover="manual" role="status"></div>
 <script>
 // Bu sahifada hech qanday ma’lumot saqlanmaydi: hammasi har safar bot serveridan, ustozning Telegram imzosi bilan so‘raladi.
 const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id), API = new URLSearchParams(location.search).get("api") || "";
-const S = {tab: "st", gid: 0, home: null, flt: 0, q: "", sec: "d", lvl: null, kind: 0, days: 30, pick: null};
+const S = {tab: "ho", gid: 0, home: null, flt: 0, q: "", sec: "d", lvl: null, kind: 0, days: 30, pick: null};
 
 function h(tag, props, ...kids) {
   const x = document.createElement(tag);
@@ -27,6 +28,30 @@ function h(tag, props, ...kids) {
   return x;
 }
 const btn = (text, onclick, className = "alt", more) => h("button", {type: "button", className, onclick, ...more}, text);
+// belgilar va koshinlar (o‘zgarmas chizmalar, ma’lumot bu yerga tushmaydi)
+const STAR = "M50 0L64.6 14.6 85.4 14.6 85.4 35.4 100 50 85.4 64.6 85.4 85.4 64.6 85.4 50 100 35.4 85.4 14.6 85.4 14.6 64.6 0 50 14.6 35.4 14.6 14.6 35.4 14.6Z";
+const ICONS = {
+  home: "M4 21V11C4 6.5 9 5.5 12 2.5C15 5.5 20 6.5 20 11V21ZM9 21V15C9 13 11 12.6 12 11.4C13 12.6 15 13 15 15V21",
+  people: "M9 11.5A3.5 3.5 0 1 0 9 4.5A3.5 3.5 0 0 0 9 11.5ZM2.5 20C2.5 16.5 5.5 14.5 9 14.5S15.500 16.500 15.500 20M16 5A3.300 3.300 0 0 1 16 11.300M18 15C20.300 15.800 21.500 17.500 21.500 20",
+  test: "M6 2.500H18V21.500H6ZM9.500 8.500A.9.9 0 1 0 9.500 6.700A.9.9 0 0 0 9.500 8.500ZM13 7.600H15.300M9.500 13A.9.9 0 1 0 9.500 11.200A.9.9 0 0 0 9.500 13ZM13 12.100H15.300M9.500 17.500A.9.9 0 1 0 9.500 15.700A.9.9 0 0 0 9.500 17.500ZM13 16.600H15.300",
+  book: "M12 6.500C10 4.700 6.500 4 3 4.500V18.500C6.500 18 10 18.700 12 20.500C14 18.700 17.500 18 21 18.500V4.500C17.500 4 14 4.700 12 6.500ZM12 6.500V20.500",
+  chart: "M3.500 20.500H20.500M6.500 17V12M12 17V4.500M17.500 17V8.500",
+  plus: "M12 5V19M5 12H19", x: "M6 6L18 18M18 6L6 18", ok: "M5 12.500L10 17.500L19 7", gear: "M4 7H13M17 7H20M15 5V9M4 17H7M11 17H20M9 15V19",
+  send: "M21 3L10.500 13.500M21 3L14.500 21L10.500 13.500L3 9.500Z", file: "M12 3V15M7.500 7.500L12 3L16.500 7.500M4 15V20.500H20V15", clock: "M12 21A9 9 0 1 0 12 3A9 9 0 0 0 12 21ZM12 7V12L15.500 14",
+};
+const art = (html, cls) => { const x = h("span", {className: cls}); x.innerHTML = html; return x; };
+const ic = n => art(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`, "ic");
+const tile = (c, kid) => h("span", {className: "tile " + c, "aria-hidden": "true"}, kid);
+// sakkiz qirrali o‘lchagich: foiz aylana emas, koshin qirrasi bo‘ylab to‘ladi
+const oct = (p, cls, big) => { const d = "M25 4H37.500L56 22.500V39.500L37.500 56H22.500L4 39.500V22.500L22.500 4H25", x = art(`<svg viewBox="0 0 60 60" aria-hidden="true"><path d="${d}"/><path d="${d}" pathLength="100" stroke-dasharray="${Math.max(0, Math.min(100, +p || 0))} 101"${+p ? "" : ' stroke="none" style="stroke:none"'}/></svg>`, `oct ${cls}${big ? " big" : ""}`); x.append(h("b", {}, p == null ? "–" : p + "%")); return x; };
+const face = (name, i = 0) => tile(["c1", "c3", "c5", "c4"][[...name].reduce((a, c) => a + c.charCodeAt(0), i) % 4], name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase());
+const block = (title, right, ...kids) => h("section", {className: "block"}, h("div", {className: "h"}, h("h2", {}, title), right || ""), ...kids);
+const card = (lead, name, small, end, on, more) => h(on ? "button" : "div", {className: "card" + (lead ? "" : " no"), ...(on ? {type: "button", onclick: on} : {})}, lead, h("span", {className: "tx"}, h("b", {}, name), small && h("small", {}, small), more), end || h("span"));
+const pill = (text, cls) => h("span", {className: "pill " + cls}, text);
+// sirlanmagan devor: bo‘sh holatlar rasmi
+const bare = (lit = 0) => art(`<svg viewBox="0 0 400 200" aria-hidden="true">${Array.from({length: 8}, (_, i) => `<path transform="translate(${i % 4 * 100} ${i > 3 ? 100 : 0})" d="${STAR}" fill="${i < lit ? "#12a0aa" : "none"}" stroke="#c9966c" stroke-width="4" stroke-dasharray="${i < lit ? "0" : "9 7"}"/>`).join("")}</svg>`, "");
+const empty = (title, text, ...kids) => h("div", {className: "void"}, bare(), h("h3", {}, title), h("p", {}, text), ...kids);
+const wait = () => h("div", {className: "load", "aria-label": "Ochilmoqda"}, h("i"), h("i"), h("i"));
 let timer;
 function toast(text, bad) {
   const t = $("toast"); t.textContent = text; t.className = bad ? "bad" : "";
@@ -61,12 +86,12 @@ function sheet(title, body, fresh) {
   const d = h("dialog", {className: "sheet2"}), close = () => d.close();
   const fill = async () => {
     try { const x = typeof body === "function" ? await body(fill, close) : body; const y = d.scrollTop;
-      d.replaceChildren(h("div", {className: "hd"}, h("h2", {}, typeof title === "function" ? title() : title), btn("Yopish", close, "link")), ...[x].flat(9).filter(Boolean)); d.scrollTop = y; }
+      d.replaceChildren(h("div", {className: "hd"}, h("h2", {}, typeof title === "function" ? title() : title), btn(ic("x"), close, "x", {"aria-label": "Yopish"})), ...[x].flat(9).filter(Boolean)); d.scrollTop = y; }
     catch (e) { toast(e.message, 1); close(); }
   };
   d.onclick = e => e.target === d && close();
   d.onclose = () => { stack.splice(stack.indexOf(d), 1); d.remove(); back(); if (fresh) fresh(); };
-  d.append(h("p", {className: "empty"}, "Ochilmoqda…"));
+  d.append(h("div", {className: "hd"}, h("h2", {}, typeof title === "function" ? title() : title)), wait());
   document.body.append(d); d.showModal(); stack.push(d); back(); fill();
   return {fill, close};
 }
@@ -77,9 +102,10 @@ const select = (value, opts, on) => { const s = h("select", {onchange: e => on(e
 const chips = (opts, cur, on, cls = "chips") => h("div", {className: cls}, opts.map(([v, n]) => btn(n, () => on(v), "", {"aria-pressed": String(v === cur)})));
 const tabs = (opts, cur, on) => h("div", {className: "tabs", role: "tablist"}, opts.map(([v, n]) => btn(n, () => on(v), "", {role: "tab", "aria-selected": String(v === cur)})));
 const color = p => p == null ? "n" : p >= S.home.pass ? "g" : p >= S.home.weak ? "a" : "r", pc = p => p == null ? "–" : p + "%";
-const row = (name, val, cls, l, r, on, warn) => h(on ? "button" : "div", {className: "row", ...(on ? {type: "button", onclick: on} : {})},
-  h("b", {}, name), h("span", {className: "v " + (cls || "")}, val ?? ""), (l || r) && h("small", {className: warn === 1 ? "warn" : ""}, l || ""), (l || r) && h("small", {className: warn === 2 ? "warn" : ""}, r || ""));
-const bars = ts => ts.map(([n, p]) => h("div", {className: "bar1"}, h("span", {}, n), h("i", {className: color(p), style: `--p:${p}%`}), h("b", {className: color(p)}, p + "%")));
+const row = (name, val, cls, l, r, on) => h(on ? "button" : "div", {className: "row", ...(on ? {type: "button", onclick: on} : {})},
+  h("b", {}, name), h("span", {className: "v " + (cls || "")}, val ?? ""), (l || r) && h("small", {}, l || ""), (l || r) && h("small", {}, r || ""));
+const bar1 = (name, val, p, cls, on) => h(on ? "button" : "div", {className: "bar1", ...(on ? {type: "button", onclick: on} : {})}, h("span", {}, name), h("b", {className: cls}, val), h("i", {className: cls, style: `--p:${+p || 0}%`}));
+const bars = ts => h("div", {className: "bars"}, ts.map(([n, p]) => bar1(n, p + "%", p, color(p))));
 const num = (v, n, c) => h("div", {}, h("b", {className: c || ""}, v), h("span", {}, n));
 function when(ts) {
   if (!ts) return "";
@@ -89,30 +115,66 @@ function when(ts) {
 const grp = () => S.home.groups.find(x => x.id === S.gid) || S.home.groups[0];
 const lessonOpts = (low = 0) => S.home.lessons.filter(n => n >= low).map(n => [n, `${n}-dars`]);
 
-// ---- 1. O‘quvchilar
+// ---- 1. Bosh sahifa
+const OYLAR = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"], KUN = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
+const ortacha = a => a.length ? Math.floor(a.reduce((x, y) => x + y, 0) / a.length) : null, lastNo = () => Math.max(...S.home.lessons, 1);
+// peshtoq: devorning sirlangan qismi = guruhlar darslarning qancha qismini o‘tgani, pastdan yuqoriga teriladi
+function portal(part, inside) {
+  const C = 10, R = 7, at = [];
+  for (let y = R - 1; y >= 0; y--) for (let x = 0; x < C; x++) { const cx = x * 40 + 20, cy = y * 40 + 20, dx = Math.abs(cx - 200); if (!(dx < 118 && cy > 20 + dx * .78)) at.push([x * 40, y * 40]); }
+  const lit = Math.round(at.length * part), C3 = ["#12a0aa", "#2f59c9", "#8fd5d6", "#12a0aa", "#f5b82e", "#2f59c9", "#12a0aa"];
+  return h("div", {className: "port"}, art(`<svg viewBox="0 0 400 280" aria-hidden="true">${at.map(([x, y], i) => `<path transform="translate(${x} ${y}) scale(.4)" d="${STAR}" ${i < lit ? `class="lit" style="animation-delay:${i * 18}ms" fill="${C3[(i * 5 + (i >> 2)) % 7]}"` : 'fill="#0d7b88" fill-opacity=".38" stroke="#5fb3b8" stroke-opacity=".5" stroke-width="2"'}/>`).join("")}<path d="M98 280V146C98 90 158 72 200 26C242 72 302 90 302 146V280Z" fill="#f5b82e"/><path d="M104 280V147C104 95 161 77 200 35C239 77 296 95 296 147V280Z" fill="#084f5c"/><path d="M111 280V149C111 102 164 84 200 47C236 84 289 102 289 149V280Z" fill="#fff"/></svg>`, ""), h("div", {className: "in"}, inside));
+}
+async function homeTab() {
+  const gs = S.home.groups, [all, ...lists] = await Promise.all([api("tests"), ...gs.map(x => api("students", {gid: x.id}))]), now = Date.now() / 1000;
+  S.keep = null;
+  const st = lists.flatMap((l, i) => l.map(s => ({...s, gid: gs[i].id, group: gs[i].name}))), on = st.filter(s => s.on), avg = ortacha(st.map(s => s.avg).filter(v => v != null)), week = on.filter(s => s.last && now - s.last < 7 * 86400);
+  const way = on.flatMap(s => s.now.length ? s.now.map(([, t]) => (parseInt(t) - 1) / lastNo()) : [S.home.lessons.length ? 1 : 0]).filter(v => v >= 0), part = way.length ? way.reduce((a, b) => a + b, 0) / way.length : 0, d = new Date();
+  const hi = d.getHours() < 5 || d.getHours() > 17 ? "Xayrli kech" : d.getHours() < 11 ? "Xayrli tong" : "Xayrli kun";
+  head("", "", h("div", {}, brand(), h("div", {className: "hero"}, h("div", {className: "hi"}, h("h1", {}, `${hi}, ustoz!`), h("p", {}, `${KUN[d.getDay()]}, ${d.getDate()}-${OYLAR[d.getMonth()]}. ` + (part ? `Devorning ${Math.round(part * 100) || 1} foizi terildi: guruhlar darslarning shuncha qismiga yetdi.` : "Har o‘tilgan dars devorga bitta koshin qo‘yadi."))),
+    portal(part, avg == null ? [h("b", {}, "0"), h("span", {}, "koshin. Birinchisini 1-dars qo‘yadi")] : [h("b", {}, avg + "%"), h("span", {}, "o‘quvchilarning o‘rtacha natijasi")]))));
+  const many = (name, list, c, n) => list.length ? card(tile(c, String(list.length)), name, n, ic("people"), () => sheet(name, () => list.map(s => card(face(s.name), s.name, `${s.group}${s.last ? ", oxirgi marta " + when(s.last) : ""}`, "", () => studentSheet(s.id))).flatMap(x => [x, h("div", {style: "height:8px"})]))) : null;
+  const live = [...all.n, ...all.e].filter(t => t.state === "live"), idle = on.filter(s => s.idle >= 7), warn = [many("Bir haftadan beri ishlamagan", idle, "c2", "Eslatib qo‘ysangiz bo‘ladi"), many("Botga ulanmagan", st.filter(s => !s.on), "c4", "Guruh havolasini yuboring"), many("Ota-onasi ulanmagan", on.filter(s => !s.parents), "c5", "Natijalar ota-onasiga bormayapti")].filter(Boolean);
+  const pickGroup = go => () => gs.length < 2 ? (gs.length ? go(gs[0]) : newGroup()) : (() => { const s = sheet("Qaysi guruh?", () => gs.map(x => [card(tile("c3", ic("people")), x.name, `${x.n} ta o‘quvchi`, "", () => { s.close(); go(x); }), h("div", {style: "height:8px"})])); })();
+  const acts = [["c1", "people", "O‘quvchi qo‘shish", pickGroup(x => { S.gid = x.id; groupSheet(); })], ["c2", "clock", "MS testini ochish", () => go("te", "n")], ["c3", "chart", "Guruh hisoboti", () => go("re")], ["c4", "plus", "Yangi test", newTest], ["c5", "send", "Testlarni yuborish", sure("Botga ulangan har o‘quvchiga hozirgi testlari va yangi tugmalari yuborilsinmi?", act("send_all"))], ["c0", "file", "Fayl yuklash", () => sheet("Fayl yuklash", () => [h("p", {className: "sub", style: "margin-bottom:14px"}, "Claude tayyorlab bergan .json fayl: testlar yoki matnlar."), fileBtn()])]];
+  const box = (c, n, name, text, f) => card(tile(c, ic(n)), name, text, "", f), bayt = BAYT[(d.getDate() - 1) % BAYT.length];
+  const quick = block("Tezkor ishlar", "", h("div", {className: "acts"}, acts.map(([c, n, t, f]) => h("button", {type: "button", onclick: f}, tile(c, ic(n)), t))));
+  const poem = h("section", {className: "bayt", "aria-label": "Kun bayti"}, h("p", {}, bayt[1]), h("p", {}, bayt[2]), h("small", {}, `${bayt[0]}. Kun bayti`));
+  const stock = block("Tayyor materiallar", "", h("div", {className: "cards"}, box("c1", "test", `${all.d.length} ta dars testi`, "Doim ochiq, navbat bilan chiqadi", () => go("te", "d")), ...all.m.map((k, i) => box(["c3", "c2", "c5"][i % 3], "book", k.name, `${k.items.length} ta, doim ochiq`, () => { S.kind = i; go("ma"); })), all.n.length ? box("c4", "clock", `${all.n.length} ta MS namunasi`, "Muddat bilan o‘zingiz ochasiz", () => go("te", "n")) : null));
+  if (!gs.length || !st.length) return [block("Boshlash uchun uch qadam", "", h("div", {className: "steps cards"},
+      card(tile(gs.length ? "c3" : "c4"), gs.length ? "Guruh ochildi" : "Guruh oching", gs.length ? gs.map(x => x.name).join(", ") : "Masalan: 11-A", gs.length ? ic("ok") : "", gs.length ? null : newGroup), card(tile(gs.length ? "c4" : "c0"), "Havolani o‘quvchilarga yuboring", "Ular havolani bosib, ismi va raqamini yozadi", "", pickGroup(x => { S.gid = x.id; groupSheet(); })), card(tile("c0"), "Natijalar shu yerda chiqadi", "O‘quvchi dars testini ishlagani sari devor koshin bilan to‘ladi"))), poem, stock, quick];
+  return [h("div", {className: "figs box", style: "padding:0"}, num(st.length, "o‘quvchi"), num(on.length, "botga ulangan"), num(week.length, "shu hafta ishlagan", week.length ? "g" : "")),
+    h("div", {className: "pair"}, block("Guruhlar", btn("Yangi guruh", newGroup, "link"), h("div", {className: "cards"}, gs.map((x, i) => { const a = ortacha(lists[i].map(s => s.avg).filter(v => v != null)); return card(oct(a, color(a)), x.name, `${x.n} ta o‘quvchi` + (x.pace ? `, ${x.pace}-darsda` : ""), "", () => { S.gid = x.id; go("st"); }); }))), warn.length ? block("E’tibor bering", "", h("div", {className: "cards"}, warn)) : poem),
+    live.length ? block("Ochiq testlar", "", h("div", {className: "cards"}, live.map(t => card(tile("c2", ic("clock")), t.title, t.due ? `${when(t.due)} gacha` : "muddatsiz", "", () => testSheet(t.id))))) : null,
+    quick, warn.length ? poem : null,
+    week.length ? block("Oxirgi ishlaganlar", "", h("div", {className: "cards"}, week.sort((a, b) => b.last - a.last).slice(0, 6).map(s => card(face(s.name), s.name, `${s.group}, ${when(s.last)}`, pill(pc(s.avg), color(s.avg)), () => studentSheet(s.id))))) : null, stock];
+}
+const go = (tab, sec) => { S.tab = tab; S.pick = null; if (sec) S.sec = sec; scrollTo(0, 0); draw(); };
+const brand = () => h("div", {className: "brand"}, h("img", {src: "logo.webp", alt: "", width: 44, height: 44}), h("div", {}, h("b", {}, "Prospect"), h("span", {}, "o‘quv markazi, dars boti")));
+
+// ---- 2. O‘quvchilar
 async function students() {
   const gr = grp();
-  head("O‘quvchilar", gr && btn("Guruh sozlamalari", groupSheet, "link"), S.home.groups.length && tabs([...S.home.groups.map(x => [x.id, x.name]), [0, "＋ Guruh"]], gr.id, v => v ? (S.gid = v, S.flt = 0, S.q = "", draw()) : newGroup()));
-  if (!gr) return [h("p", {className: "empty"}, "Hali guruh yo‘q."), h("div", {className: "pad"}, btn("Guruh ochish", newGroup, "go"))];
+  head("O‘quvchilar", gr && btn([ic("gear"), "Guruh"], groupSheet, "onwall"), S.home.groups.length && tabs([...S.home.groups.map(x => [x.id, x.name]), [0, "+ Guruh"]], gr.id, v => v ? (S.gid = v, S.flt = 0, S.q = "", draw()) : newGroup()));
+  if (!gr) return empty("Hali guruh yo‘q", "Guruh oching, keyin uning havolasini o‘quvchilarga yuborasiz.", btn("Guruh ochish", newGroup, "go"));
   S.gid = gr.id;
-  const all = await api("students", {gid: gr.id}), box = h("div", {className: "list"}), bar = h("div");
+  const all = await api("students", {gid: gr.id}), box = h("div", {className: "cards"}), bar = h("div");
+  if (!all.length) return empty(`${gr.name} guruhi bo‘sh`, "Havolani o‘quvchilarga yuboring. Ular bossa, o‘zi shu yerda paydo bo‘ladi.", btn("Havolani ochish", groupSheet, "go"));
   const F = [["Hammasi", () => true], ["Botga ulanmagan", s => !s.on], ["Ota-onasi ulanmagan", s => !s.parents], ["1 hafta ishlamagan", s => s.on && s.idle >= 7]];
   const paint = () => {
     bar.replaceChildren(chips(F.map(([n, f], i) => [i, `${n} ${all.filter(f).length}`]), S.flt, v => { S.flt = v; paint(); }));
     const rows = all.filter(F[S.flt][1]).filter(s => s.name.toLowerCase().includes(S.q.toLowerCase()));
-    box.replaceChildren(...rows.length ? rows.map(s => {
-      const x = row(s.name, pc(s.avg), color(s.avg), s.on ? s.now.map(([l, t]) => (l ? `${l}-daraja ` : "") + t).join(", ") || "hamma darsdan o‘tgan" : "botga ulanmagan", when(s.last), () => studentSheet(s.id), s.on ? s.idle >= 7 && 2 : 1);
-      if (s.on && !s.parents) x.append(h("small", {className: "warn"}, "ota-onasi ulanmagan"));
-      return x;
-    }) : [h("p", {className: "empty"}, all.length ? "Bunday o‘quvchi yo‘q." : "Guruhda hali o‘quvchi yo‘q. Guruh sozlamalaridagi havolani o‘quvchilarga bering.")]);
+    box.replaceChildren(...rows.length ? rows.map(s => card(face(s.name), s.name, s.on ? s.now.length ? "" : "hamma darsdan o‘tgan" : "",
+      h("span", {className: "end"}, pill(pc(s.avg), color(s.avg)), s.last && h("small", {}, when(s.last))), () => studentSheet(s.id),
+      h("span", {className: "tags"}, s.on ? s.now.map(([l, t]) => h("span", {className: "l"}, (l ? `${l}-daraja: ` : "") + t)) : h("span", {className: "w"}, "botga ulanmagan"), s.on && s.idle >= 7 && h("span", {className: "w"}, `${s.idle} kundan beri ishlamagan`), s.on && !s.parents && h("span", {}, "ota-onasi ulanmagan")))) : [h("p", {className: "sub"}, "Bunday o‘quvchi yo‘q.")]);
   };
   paint();
-  return [all.length > 7 && h("div", {className: "pad"}, h("input", {type: "search", placeholder: "Ism bo‘yicha qidirish", "aria-label": "Ism bo‘yicha qidirish", value: S.q, oninput: e => { S.q = e.target.value; paint(); }})), bar, box];
+  return [all.length > 7 && h("input", {type: "search", placeholder: "Ism bo‘yicha qidirish", "aria-label": "Ism bo‘yicha qidirish", value: S.q, oninput: e => { S.q = e.target.value; paint(); }}), bar, box];
 }
 const newGroup = () => ask("Yangi guruh", "Guruh nomi (masalan: 11-A)", "Ochish", async name => { S.gid = await api("group_new", {name}); toast("Guruh ochildi"); await reload(); });
 function ask(title, label, go, done, area, value = "") {
   const f = h(area ? "textarea" : "input", {placeholder: label, "aria-label": label, value});
-  const s = sheet(title, () => [h("div", {className: "pad"}), f, h("div", {className: "two"}, btn(go, async e => {
+  const s = sheet(title, () => [f, h("div", {className: "two"}, btn(go, async e => {
     const b = e.currentTarget; b.classList.add("busy");
     try { await done(f.value); s.close(); } catch (x) { toast(x.message, 1); } b.classList.remove("busy"); }, "go"))]);
 }
@@ -138,12 +200,12 @@ function studentSheet(sid) {
   const s = sheet(() => x.name, async (fill, close) => {
     x = await api("card", {sid});
     const again = async () => { dirty = 1; await fill(); };
-    return [h("p", {className: "sub"}, [x.group, x.phone || "telefoni yo‘q", x.on ? "" : "botga ulanmagan"].filter(Boolean).join(", ")),
-      h("div", {className: "nums"}, num(pc(x.avg), "o‘rtacha", color(x.avg)), x.road.map(([l, a, n]) => num(`${a}/${n}`, l ? `${l}-daraja darslari` : "darslar")), num(x.count, "ishlagan testlari")),
+    return [h("div", {className: "who"}, oct(x.avg, color(x.avg), 1), h("div", {className: "tx"}, h("p", {}, h("b", {}, x.group)), h("p", {className: "sub"}, x.phone || "telefoni yo‘q"), h("p", {className: "sub"}, x.on ? `${x.count} ta test ishlagan` : "botga ulanmagan"))),
+      h("div", {className: "road"}, x.road.map(([l, a, n]) => bar1(l ? `${l}-daraja darslari` : "Darslar", `${a}/${n}`, n ? a / n * 100 : 0, "g"))),
       h("div", {className: "two"}, btn("7 kunlik hisobot", act("send_report", {sid, days: 7})), btn("Umumiy hisobot", act("send_report", {sid, days: 0}), "go")),
       x.results.length ? sec("Oxirgi natijalar", x.results.slice(0, more ? 60 : 5).map(r => row(r.name, r.hist.map(p => p + "%").join(" → "), r.exam ? "" : r.ok ? "g" : color(Math.min(r.hist.at(-1), S.home.pass - 1)), when(r.at), "", r.body ? null : act("send_report", {sid, tid: r.tid}))),
         x.results.length > 5 && !more && btn("Hammasi", () => { more = 1; fill(); }, "link"), h("p", {className: "sub"}, "Testni bossangiz, shu test bo‘yicha rasm botdagi chatga keladi.")) : null,
-      x.texts.some(t => t[1]) ? sec("Matnlar", x.texts.map(([w, a, n]) => line(w, h("b", {}, `${a}/${n}`)))) : null,
+      x.texts.some(t => t[1]) ? sec("Matnlar", h("div", {className: "bars"}, x.texts.map(([w, a, n]) => bar1(w, `${a}/${n}`, n ? a / n * 100 : 0, "g")))) : null,
       x.topics.length ? sec("Mavzular, zaifidan boshlab", bars(x.topics)) : null,
       sec("Ota-onasi", x.parents.map(p => line(p.name, btn("Uzish", sure(`${p.name} natijalarni olmay qo‘yadi. Uzilsinmi?`, act("parent_del", {pid: p.id}, again)), "link del"))), line(x.parents.length ? "Yana bir ota-ona" : "Hali ulanmagan", btn("Havola tayyorlash", act("parent_link", {sid})))),
       sec("Boshqarish",
@@ -156,38 +218,46 @@ function studentSheet(sid) {
 }
 const undo = (text, sid) => { const s = sheet("Chiqarildi", () => [h("p", {}, text + "."), h("div", {className: "two"}, btn("Qaytarish", act("restore", {sid}, async () => { s.close(); await reload(); }), "go"))]); };
 
-// ---- 2. Testlar
+// ---- 3. Testlar
+// koshin devor: har test bitta koshin, o‘tganlar ko‘paygani sari rangi to‘qlashadi
+function stars(all, here = {}) {
+  const ts = all.filter(t => /^\d/.test(t.title)), rest = all.filter(t => !/^\d/.test(t.title));     // raqamsiz nomlar alohida qator bo‘ladi
+  const on = Math.max(1, S.home.groups.reduce((a, x) => a + x.on, 0)), lvl = t => !t.passed ? 0 : t.passed / on >= .8 ? 3 : t.passed / on >= .4 ? 2 : 1;
+  return [rest.length ? h("div", {className: "cards", style: ts.length ? "margin-bottom:16px" : ""}, rest.map(t => card(tile("c3", ic("test")), t.title, t.passed ? `${t.passed} kishi o‘tdi` : "", "", () => testSheet(t.id)))) : null, !ts.length ? null : h("div", {className: "wall"}, h("div", {className: "stars"}, ts.map(t => { const n = parseInt(t.title), g = here[n]; return h("button", {type: "button", className: `s${lvl(t)}${g ? " here" : ""}`, title: t.title, "aria-label": `${t.title}, ${t.passed} kishi o‘tdi${g ? ", " + g + " shu yerda" : ""}`, onclick: () => testSheet(t.id)}, h("span", {}, n), t.passed ? h("small", {}, t.passed) : ""); }))),
+    !ts.length ? null : h("div", {className: "key"}, [["var(--clay)", "hali o‘tilmagan"], ["var(--tur1)", "ayrimlar o‘tdi"], ["#0b7f8b", "ko‘pchilik"], ["var(--kob)", "deyarli hamma"]].map(([k, n]) => h("span", {}, h("i", {style: `--k:${k}`}), n)), Object.keys(here).length ? h("span", {}, h("i", {style: "--k:var(--gold)"}), Object.entries(here).map(([n, g]) => `${g} ${n}-darsda`).join(", ")) : null)];
+}
 const SECS = [["d", "Dars testlari"], ["n", "MS namunasi"], ["e", "Sertifikat"]];
 async function testsTab() {
-  head("Testlar", btn("＋ Yangi test", newTest, "link"), tabs(SECS, S.sec, v => { S.sec = v; S.pick = null; draw(); }));
+  head("Testlar", btn([ic("plus"), "Yangi test"], newTest, "onwall"), tabs(SECS, S.sec, v => { S.sec = v; S.pick = null; draw(); }));
   const cached = S.keep; S.keep = null;
   const all = cached || await api("tests"), same = () => { S.keep = all; draw(); }, ts = all[S.sec], lv = [...new Set(ts.map(t => t.level))].sort((a, b) => (a || 9) - (b || 9)), out = [];
   if (S.sec === "d") {
     if (!lv.includes(S.lvl)) S.lvl = lv[0];
-    out.push(h("p", {className: "pad sub"}, `Doim ochiq. ${S.home.pass}% olgan o‘quvchiga keyingi dars o‘zi ochiladi.`));
-    if (lv.length > 1) out.push(chips(lv.map(l => [l, l ? `${l}-daraja` : "Darajasiz"]), S.lvl, v => { S.lvl = v; same(); })); else out.push(h("div", {className: "pad"}));
-    out.push(list(ts.filter(t => t.level === S.lvl).map(t => row(t.title, t.passed ? `${t.passed} kishi o‘tdi` : "", "g", "", "", () => testSheet(t.id)))));
-    if (ts.length) out.push(h("div", {className: "pad"}, btn("O‘quvchilarga testlarini yuborish", sure("Botga ulangan har o‘quvchiga hozirgi testlari va yangi tugmalari yuborilsinmi?", act("send_all")))));
+    const here = {}; for (const x of S.home.groups) if (x.pace) here[x.pace] = (here[x.pace] ? here[x.pace] + ", " : "") + x.name;
+    out.push(h("p", {className: "sub"}, `Doim ochiq. ${S.home.pass}% olgan o‘quvchiga keyingi dars o‘zi ochiladi. Koshindagi kichik raqam: nechta o‘quvchi o‘tgani.`));
+    if (lv.length > 1) out.push(chips(lv.map(l => [l, l ? `${l}-daraja` : "Darajasiz"]), S.lvl, v => { S.lvl = v; same(); }));
+    out.push(ts.length ? h("div", {}, stars(ts.filter(t => t.level === S.lvl), here)) : none());
+    if (ts.length) out.push(btn("O‘quvchilarga testlarini yuborish", sure("Botga ulangan har o‘quvchiga hozirgi testlari va yangi tugmalari yuborilsinmi?", act("send_all")), "alt wide"));
   } else {
     const word = t => t.state === "live" ? [t.due ? `${when(t.due)} gacha` : "ochiq", "g"] : t.state === "closed" ? ["yakunlangan", "n"] : ["ochilmagan", "n"];
-    out.push(S.sec === "n" && ts.length > 1 ? chips([[1, S.pick ? "Tanlashni bekor qilish" : "Bir nechtasini ochish"]], S.pick ? 1 : 0, () => { S.pick = S.pick ? null : new Set(); same(); }) : h("div", {className: "pad"}));
-    out.push(list(ts.map(t => S.pick ? h("button", {type: "button", className: "row pick", "aria-pressed": String(S.pick.has(t.id)), onclick: () => { S.pick.has(t.id) ? S.pick.delete(t.id) : S.pick.add(t.id); same(); }}, h("i", {}, "✓"), h("b", {}, t.title), h("span", {className: "v " + word(t)[1]}, word(t)[0]))
-      : row(t.title, ...word(t), t.groups > 1 ? `${t.groups} ta guruhda` : "", "", () => testSheet(t.id)))));
+    out.push(S.sec === "n" && ts.length > 1 ? chips([[1, S.pick ? "Tanlashni bekor qilish" : "Bir nechtasini ochish"]], S.pick ? 1 : 0, () => { S.pick = S.pick ? null : new Set(); same(); }) : null);
+    out.push(ts.length ? h("div", {className: "cards"}, ts.map(t => S.pick ? h("button", {type: "button", className: "card pick", "aria-pressed": String(S.pick.has(t.id)), onclick: () => { S.pick.has(t.id) ? S.pick.delete(t.id) : S.pick.add(t.id); same(); }}, h("i", {}, ic("ok")), h("span", {className: "tx"}, h("b", {}, t.title)), pill(...word(t)))
+      : card(tile(t.state === "live" ? "c3" : t.state === "closed" ? "c0" : "c4", ic("clock")), t.title, t.groups > 1 ? `${t.groups} ta guruhda` : "", pill(...word(t)), () => testSheet(t.id)))) : none());
     if (S.pick && S.pick.size) out.push(h("div", {className: "floatgo"}, btn(`${S.pick.size} ta testni ochish`, () => { const s = sheet(`${S.pick.size} ta test`, () => openForm([...S.pick], [], async () => { S.pick = null; s.close(); await draw(); })); }, "go")));
   }
-  return [...out, h("div", {className: "pad"}, fileBtn())];
+  return [...out, h("div", {}, fileBtn())];
 }
-const list = rows => h("div", {className: "list"}, rows.length ? rows : h("p", {className: "empty"}, "Bu bo‘limda hali test yo‘q."));
+const none = () => empty("Bu bo‘limda hali test yo‘q", "Yangi test tuzing yoki tayyor faylni yuklang.");
 const newTest = () => { location.href = "ustoz.html?" + new URLSearchParams({api: API, v: new URLSearchParams(location.search).get("v") || ""}); };
 function fileBtn() {
   const f = h("input", {type: "file", accept: ".json,application/json", hidden: true, onchange: async () => {
     const x = f.files[0]; if (!x) return;
     b.classList.add("busy"); b.textContent = "Yuklanyapti…";
     try { let d; try { d = JSON.parse((await x.text()).replace(/^\uFEFF/, "")); } catch (e) { throw Error("Fayl o‘qilmadi. Tayyor .json fayl kerak."); }
-      const r = await api("upload", {items: d}); await reload(); sheet("Fayl yuklandi", r.map(t => h("p", {style: "white-space:pre-line;margin-top:8px"}, t))); }
+      const r = await api("upload", {items: d}); stack.at(-1)?.close(); await reload(); sheet("Fayl yuklandi", r.map(t => h("p", {style: "white-space:pre-line;margin-top:8px"}, t))); }
     catch (e) { toast(e.message, 1); }
     b.classList.remove("busy"); b.textContent = "Fayl yuklash (.json)"; f.value = "";
-  }}), b = btn("Fayl yuklash (.json)", () => f.click());
+  }}), b = btn("Fayl yuklash (.json)", () => f.click(), "alt wide");
   return [f, b];
 }
 function openForm(tids, picked, done, exam) {
@@ -225,50 +295,56 @@ function resultSheet(t, q, again) {
   const s = sheet(() => `${t.title}, ${q.name}`, async () => {
     const d = await api("test_group", {tid: t.id, gid: q.id}), live = q.open && !q.open.closed;
     return [h("div", {className: "two"}, t.nom ? null : btn("Guruh hisoboti", act("send_report", {tid: t.id, gid: q.id}), "go"), t.nom ? null : btn("Hammaga alohida varaqa", act("send_report", {tid: t.id, gid: q.id, everyone: true}))),
-      sec("", d.rows.length ? d.rows.map(r => row(r.name, pc(r.pct), r.pct == null ? "n" : r.ok ? "g" : color(Math.min(r.pct, S.home.pass - 1)), r.pct == null ? r.locked ? "navbati kelmagan" : "topshirmagan" : r.tries > 1 ? `${r.tries} urinish` : "", "", () => studentSheet(r.sid))) : h("p", {className: "empty"}, "Guruhda o‘quvchi yo‘q.")),
+      sec("", d.rows.length ? d.rows.map(r => row(r.name, pc(r.pct), r.pct == null ? "n" : r.ok ? "g" : color(Math.min(r.pct, S.home.pass - 1)), r.pct == null ? r.locked ? "navbati kelmagan" : "topshirmagan" : r.tries > 1 ? `${r.tries} urinish` : "", "", () => studentSheet(r.sid))) : h("p", {className: "sub"}, "Guruhda o‘quvchi yo‘q.")),
       q.open && t.sec !== "e" ? h("div", {className: "two"}, live ? btn("Hozir yakunlash", sure("Test shu guruhda hozir yakunlansinmi? O‘quvchilarga natijasi boradi.", act("close_test", {tid: t.id, gid: q.id}, async () => { s.close(); await again(); }))) : null,
         btn("Guruhdan qaytarib olish", sure("Test shu guruhdan olib tashlansinmi? Yuborilgan natijalar qoladi.", act("cancel_test", {tid: t.id, gid: q.id}, async () => { s.close(); await again(); })), "alt del")) : null];
   });
 }
 
-// ---- 3. Matnlar
+// ---- 4. Matnlar
 async function textsTab() {
   const {m} = await api("tests"); if (!m[S.kind]) S.kind = 0;
-  head("Matnlar", null, m.length > 1 && tabs(m.map((k, i) => [i, k.name]), S.kind, v => { S.kind = v; draw(); }));
-  return [h("p", {className: "pad sub"}, "Doim ochiq. 5 ta savoldan 4 tasini topgan o‘quvchiga keyingisi o‘zi ochiladi."), h("div", {className: "pad"}, fileBtn()), h("div", {className: "pad"}),
-    m.length ? list(m[S.kind].items.map(t => row(t.title, t.passed ? `${t.passed} kishi o‘tdi` : "", "g", "", "", () => testSheet(t.id)))) : h("p", {className: "empty"}, "Hali matn yo‘q. Matnlar faylini yuklang.")];
+  head("Matnlar", "", m.length > 1 && tabs(m.map((k, i) => [i, k.name]), S.kind, v => { S.kind = v; draw(); }));
+  return [m.length ? [h("p", {className: "sub"}, "Doim ochiq. 5 ta savoldan 4 tasini topgan o‘quvchiga keyingisi o‘zi ochiladi."), h("div", {}, stars(m[S.kind].items))] : empty("Hali matn yo‘q", "Ilmiy, badiiy matnlar yoki g‘azallar faylini yuklang."), h("div", {}, fileBtn())];
 }
 
-// ---- 4. Hisobot
+// ---- 5. Hisobot
 async function reportTab() {
-  const gr = grp(); if (!gr) { head("Hisobot"); return h("p", {className: "empty"}, "Hali guruh yo‘q."); }
+  const gr = grp(); if (!gr) { head("Hisobot"); return empty("Hisobot hali bo‘sh", "Guruh ochilib, o‘quvchilar test ishlagach, natijalar shu yerda chiqadi.", btn("Guruh ochish", newGroup, "go")); }
   S.gid = gr.id;
-  head("Hisobot", null, S.home.groups.length > 1 && tabs(S.home.groups.map(x => [x.id, x.name]), gr.id, v => { S.gid = v; draw(); }));
-  const d = await api("stats", {gid: gr.id, days: S.days}), a = {gid: gr.id, days: S.days};
-  return [chips([[7, "7 kun"], [30, "30 kun"], [0, "Hammasi"]], S.days, v => { S.days = v; draw(); }),
-    h("div", {className: "list pad"}, h("p", {className: "sub"}, d.period), h("div", {className: "nums"}, num(pc(d.avg), "guruh o‘rtachasi", color(d.avg)), num(d.rows.length, "o‘quvchi"), num(d.rows.filter(r => r.avg == null).length, "hali ishlamagan"))),
-    h("div", {className: "list"}, d.rows.map(r => row(r.name, pc(r.avg), color(r.avg), `topshirdi ${r.count}`, r.lessons && `darslar ${r.lessons}`, () => studentSheet(r.sid)))),
-    d.topics.length ? h("div", {className: "list pad"}, sec("Guruh mavzulari, zaifidan boshlab", bars(d.topics))) : null,
-    h("div", {className: "list pad"}, sec("Botdagi chatga rasm qilib yuborish", h("div", {className: "two"}, btn("Guruh statistikasi", act("send_report", a), "go"), btn("Har o‘quvchining varaqasi", sure(`${d.rows.length} ta rasm botdagi chatga yuborilsinmi?`, act("send_report", {...a, everyone: true})))),
+  head("Hisobot", "", S.home.groups.length > 1 && tabs(S.home.groups.map(x => [x.id, x.name]), gr.id, v => { S.gid = v; draw(); }));
+  const d = await api("stats", {gid: gr.id, days: S.days}), a = {gid: gr.id, days: S.days}, per = chips([[7, "7 kun"], [30, "30 kun"], [0, "Hammasi"]], S.days, v => { S.days = v; draw(); });
+  if (!d.rows.length) return [per, empty(`${gr.name} guruhi bo‘sh`, "O‘quvchilar qo‘shilgach, hisobot shu yerda chiqadi.")];
+  const C = [["g", `${S.home.pass}% va yuqori`, "var(--tur)"], ["a", `${S.home.weak}–${S.home.pass - 1}%`, "var(--gold)"], ["r", `${S.home.weak}% dan past`, "#b3471f"], ["n", "ishlamagan", "var(--clay)"]].map(([c, n, k]) => [c, n, k, d.rows.filter(r => color(r.avg) === c).length]).filter(x => x[3]);
+  return [per, h("div", {className: "box"}, h("div", {className: "sum"}, oct(d.avg, color(d.avg), 1), h("div", {}, h("h3", {}, "Guruh o‘rtachasi"), h("p", {className: "sub"}, d.period), h("p", {className: "sub"}, `${d.rows.length} ta o‘quvchi`))),
+      h("div", {className: "split", style: "margin-top:16px", role: "img", "aria-label": C.map(x => `${x[1]}: ${x[3]} o‘quvchi`).join(", ")}, C.map(([c, , , n]) => h("div", {className: c, style: `--w:${n}`}, n))), h("div", {className: "key"}, C.map(([, n, k]) => h("span", {}, h("i", {style: `--k:${k}`}), n)))),
+    h("div", {className: "pair"}, block("O‘quvchilar", "", h("div", {className: "box bars"}, d.rows.map(r => bar1(r.name, r.avg == null ? "ishlamagan" : pc(r.avg), r.avg, color(r.avg), () => studentSheet(r.sid))))),
+      d.topics.length ? block("Mavzular, zaifi birinchi", "", h("div", {className: "box"}, bars(d.topics))) : null),
+    block("Rasm qilib olish", "", h("div", {className: "box"}, h("p", {className: "sub"}, "Rasm botdagi chatingizga keladi, ota-onalarga yo‘naltirasiz."), h("div", {className: "two"}, btn("Guruh statistikasi", act("send_report", a), "go"), btn("Har o‘quvchining varaqasi", sure(`${d.rows.length} ta rasm botdagi chatga yuborilsinmi?`, act("send_report", {...a, everyone: true})))),
       d.tests.length ? line("Bitta test", select("", [["", "Testni tanlang"], ...d.tests], (v, e) => { if (v) act("send_report", {gid: gr.id, tid: +v})(); e.target.value = ""; })) : null))];
 }
 
 // ---- umumiy
-const TABS = [["st", "O‘quvchilar", students], ["te", "Testlar", testsTab], ["ma", "Matnlar", textsTab], ["re", "Hisobot", reportTab]];
-const head = (title, right, below) => $("head").replaceChildren(h("div", {className: "line"}, h("h1", {}, title), right || ""), below || h("div", {style: "height:10px"}));
-let turn = 0;
+const TABS = [["ho", "Asosiy", homeTab, "home"], ["st", "O‘quvchilar", students, "people"], ["te", "Testlar", testsTab, "test"], ["ma", "Matnlar", textsTab, "book"], ["re", "Hisobot", reportTab, "chart"]];
+const head = (title, right, below) => $("head").replaceChildren(...title ? [h("div", {className: "bar"}, h("h1", {}, title), right || "")] : [], below || h("div", {className: "gap"}));
+let turn = 0, drawn = "";
 async function draw() {
   const me = ++turn, tab = S.tab, y = scrollY;
-  $("nav").replaceChildren(...TABS.map(([k, n]) => btn(n, () => { S.tab = k; S.pick = null; scrollTo(0, 0); draw(); }, "", k === S.tab ? {"aria-current": "page"} : {})));
-  try { const x = await TABS.find(t => t[0] === tab)[2](); if (me === turn) { $("main").replaceChildren(...[x].flat(9).filter(Boolean)); scrollTo(0, y); } }
-  catch (e) { if (me === turn) $("main").replaceChildren(h("p", {className: "empty"}, e.message), h("div", {className: "pad"}, btn("Qayta urinish", () => S.home ? draw() : begin()))); }
+  $("nav").replaceChildren(brand(), ...TABS.map(([k, n, , i]) => btn([ic(i), h("span", {}, n)], () => go(k), "", k === S.tab ? {"aria-current": "page"} : {})));
+  if (tab !== drawn) $("main").replaceChildren(wait());
+  try { const x = await TABS.find(t => t[0] === tab)[2](); if (me === turn) { $("main").replaceChildren(...[x].flat(9).filter(Boolean)); drawn = tab; scrollTo(0, y); } }
+  catch (e) { if (me === turn) oops(e, () => S.home ? draw() : begin()); }
 }
 async function begin() {
   try { S.home = await api("home"); S.gid = (S.home.groups[0] || {}).id || 0; await draw(); }
-  catch (e) { $("main").replaceChildren(h("p", {className: "empty"}, e.message), h("div", {className: "pad"}, btn("Qayta urinish", begin))); }
+  catch (e) { if (!$("head").children.length) head("Boshqaruv"); oops(e, begin); }
 }
+const oops = (e, again) => { drawn = ""; $("main").replaceChildren(empty("Sahifa ochilmadi", e.message, btn("Qayta urinish", again, "go"))); };
+// Telegram mavzusi: yorug‘ yoki tungi
+const theme = () => { document.documentElement.dataset.theme = tg && tg.colorScheme && tg.platform !== "unknown" ? tg.colorScheme : matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light"; try { tg.setHeaderColor("#0a6674"); } catch (e) {} };
 addEventListener("pageshow", e => e.persisted && begin());       // «Yangi test»dan qaytganda
-if (tg) { try { tg.ready(); tg.expand(); tg.disableVerticalSwipes(); tg.BackButton.onClick(() => stack.length && stack.at(-1).close()); } catch (e) {} }
+theme(); $("main").append(wait());
+if (tg) { try { tg.onEvent("themeChanged", theme); } catch (e) {} try { tg.ready(); tg.expand(); tg.disableVerticalSwipes(); tg.BackButton.onClick(() => stack.length && stack.at(-1).close()); } catch (e) {} }
 begin();
 </script>
 </body>
