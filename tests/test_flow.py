@@ -253,7 +253,7 @@ def test_lessons_open_by_themselves(tmp_path):
         assert not env.db.all("SELECT 1 FROM opens")
         # 81% dan past: navbat siljimaydi, ikkinchi daraja va boshqa o‘quvchi bunga bog‘liq emas
         out = await env.say(10, data=ans(*bad, t=ids["1", 1]))
-        assert "keyingi dars testi ochilmaydi" in text(out) and "Xato savollar" not in text(out)
+        assert "keyingi dars testi ochilmaydi" in text(out) and "Xato savollar: " in text(out) and "to‘g‘ri: <b>" not in text(out)
         assert buttons(out, 10) == ["🔁 Qayta: 1-dars, 1-daraja", "✍️ 1-dars, 2-daraja"]
         assert "Avval «1-dars testi, 1-daraja»" in text(await env.say(10, data=ans(*good, t=ids["2", 1])))
         out = await env.say(10, data=ans(*good, t=ids["1", 2]))
@@ -467,12 +467,12 @@ def test_reading_texts(tmp_path, monkeypatch):
         assert "Belgilanmagan savol: 1, 2" in str(await env.tap(10, f"qs:{i1}")) and not env.db.sub(i1, 1)
         # navbati kelmagan matn tugmasi va savoli ishlamaydi
         assert "Savol" not in text(await env.say(10, "📖 2-ilmiy matn")) and "Avval «1-ilmiy matn»" in str(await env.tap(10, f"qa:{i2}:1:A"))
-        # 3/5: o‘tmadi, bir soat kutadi, kalit va xato raqami aytilmaydi
+        # 3/5: o‘tmadi, bir soat kutadi, xato raqami aytiladi, kalit aytilmaydi
         for i, l in enumerate("ABCBB", 1):
             out = await env.tap(10, f"qa:{i1}:{i}:{l}")
         assert inline(out)[0][0].text == "✅ 1A" and inline(out)[-1][0].text == "📨 Yuborish (5/5)"
         out = await env.tap(10, f"qs:{i1}")
-        assert "3/5 to‘g‘ri" in text(out) and "kamida 4 ta" in text(out) and "Xato savollar" not in text(out)
+        assert "3/5 to‘g‘ri" in text(out) and "kamida 4 ta" in text(out) and "Xato savollar: " in text(out) and "to‘g‘ri: <b>" not in text(out)
         assert plain(out, 10)[1:3] == ["🔁 1-ilmiy matn", "📖 1-badiiy matn"]
         out = await env.say(10, "🔁 1-ilmiy matn")
         assert "Birinchi" in text(out) and "dan keyin ochiladi" in text(out) and not [m for m in out if getattr(m.reply_markup, "inline_keyboard", None)]

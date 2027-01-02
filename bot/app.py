@@ -16,7 +16,7 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "13"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "14"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT, B_ADMINS = "📊 Hisobot", "🔑 Adminlar"
 MARK = "\n\n\0"             # natija matnida mavzular tahlilining o‘rni: rasm ketsa bo‘sh qoladi, ketmasa matn bo‘lib yoziladi
@@ -363,7 +363,7 @@ class App:
             title, best = f"🔒 <b>{e(g.name(t))}</b>", self.db.best(t, s["id"])
             if best:
                 await self.send_result(s, t, best[0]["answers"], self.personal(t, best[0]["answers"], show_key) if best[1] >= g.PASS else
-                                       f"{title} muddati tugadi. Eng yaxshi natijangiz {best[1]}%, {g.PASS}% kerak edi.{MARK}")
+                                       f"{title} muddati tugadi. Eng yaxshi natijangiz {best[1]}%, {g.PASS}% kerak edi.{MARK}\n\n❌ Xato savollar: {self.wrong(t, best[0]['answers'])}")
             else:
                 await self.send(s["tg_id"], f"{title} muddati tugadi, siz topshirmadingiz.", reply_markup=self.menu(s["tg_id"]))
             await asyncio.sleep(0.05)
@@ -432,8 +432,13 @@ class App:
         return self.db.fully_closed(t["id"]) and all(
             self.db.passed(t, s["id"]) for x in gids for s in self.db.students(x) if self.db.applies(t, s))
 
+    @staticmethod
+    def wrong(test, answers) -> str:
+        """O‘quvchiga aytiladigan xato savollar raqami; to‘g‘ri javob aytilmaydi."""
+        return g.join(n for n, ok in zip(g.labels(test["types"]), g.marks(test, answers)) if not ok)
+
     def diagnosis(self, test, topics, prev=()):
-        """Mavzular bo‘yicha bilim tahlili; prev — oldingi urinish foizlari. Xato savol raqamlari aytilmaydi."""
+        """Mavzular bo‘yicha bilim tahlili; prev — oldingi urinish foizlari. Xato savol raqamlari alohida aytiladi (wrong)."""
         rng, old = g.ranges(test), {n: p for n, p in prev}
         out = []
         for head, lo, hi in (("🔴 <b>Qayta o‘rganing</b>", 0, g.WEAK), ("🟡 <b>Mustahkamlang</b>", g.WEAK, g.PASS),

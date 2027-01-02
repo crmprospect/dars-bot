@@ -96,10 +96,10 @@ def test_send_from_page(tmp_path):
             await mypage.my_send(app, 10, one, ["A"] * 3)
         assert not db.attempts(one, a) and not env.s.sent
         r = await mypage.my_send(app, 10, one, right(12))
-        assert r["hist"][-1][1] == 60 and not r["ok"] and r["state"] == "open" and r["again"] > time.time() + 3500 and r["bad"] == ""      # o‘tmaguncha xato raqamlari aytilmaydi
+        assert r["hist"][-1][1] == 60 and not r["ok"] and r["state"] == "open" and r["again"] > time.time() + 3500 and r["lastbad"] == "13, 14, 15, 16, 17, 18, 19, 20"      # o‘tmasa ham raqami aytiladi
         assert r["last"] == [["Fonetika", 100, "1–10-savollar"], ["Imlo", 20, "11–20-savollar"]]
         await settle(app)
-        assert "60%" in text(env.s.sent, 10) and any(type(m).__name__ == "SendPhoto" and m.chat_id == 10 for m in env.s.sent)
+        assert "60%" in text(env.s.sent, 10) and "Xato savollar: 13, 14" in text(env.s.sent, 10) and any(type(m).__name__ == "SendPhoto" and m.chat_id == 10 for m in env.s.sent)
         with pytest.raises(mypage.Bad, match="Qayta yuborish soat"):       # ikki marta bosilgan yoki erta
             await mypage.my_send(app, 10, one, right(20))
         assert len(db.attempts(one, a)) == 1
@@ -124,6 +124,9 @@ def test_text_from_page(tmp_path):
             await mypage.my_send(app, 10, t, ["A", "B", "C", "D", ""])
         with pytest.raises(mypage.Bad, match="Avval «1-ilmiy matn»"):
             await mypage.my_send(app, 10, t2, list("ABCDA"))
+        r = await mypage.my_send(app, 11, t, list("BBCDB"))
+        await settle(app)
+        assert not r["ok"] and r["lastbad"] == "1, 5" and "Xato savollar: 1, 5" in text(env.s.sent, 11)
         r = await mypage.my_send(app, 10, t, list("ABCDB"))
         await settle(app)
         assert r["pct"] == 80 and r["ok"] and r["bad"] == "5"
@@ -146,10 +149,11 @@ def test_given_tests_and_exam(tmp_path):
         assert [(x["title"], x["ended"], x["pct"]) for x in h["given"]] == [("1-MS test namunasi", False, None), ("1-sertifikat", False, None)]
         r = await mypage.my_send(app, 10, ex, right(5))
         await mypage.my_send(app, 11, ex, right(15))
-        assert r["ok"] and r["ball"] == "" and r["bad"] == ""        # xato raqamlari va ball test tugagunicha aytilmaydi
+        assert r["ok"] and r["ball"] == "" and r["bad"] == r["lastbad"] == ""        # xato raqamlari va ball test tugagunicha aytilmaydi
         with pytest.raises(mypage.Bad, match="bir marta"):
             await mypage.my_send(app, 10, ex, right(20))
         await app.finish_exam(ex, [gid], "tugadi")
+        assert (await mypage.my_test(app, 11, ex))["bad"] == "16, 17, 18, 19, 20"
         assert "ball" in next(x for x in (await mypage.my_home(app, 11))["given"] if x["id"] == ex)["ball"]
         db.x("UPDATE students SET joined=joined-86400")
         db.x("UPDATE opens SET due=? WHERE test_id=?", time.time() - 5, ms)

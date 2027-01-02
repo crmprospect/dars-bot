@@ -133,9 +133,10 @@ def result(app, st, t) -> dict:
     m, rng = g.marks(t, sub["answers"]), g.ranges(t)
     right, n = g.tally(t, m)
     ok = bool(t["exam"]) or p >= g.need(t)
-    bad = [x for x, r in zip(g.labels(t["types"]), m) if not r] if ok and g.line(t) else []      # bot chatda aytadigan raqamlarning o‘zi
+    tell = not t["exam"] or db.fully_closed(t["id"])        # sertifikatda hamma guruh tugatgachgina: bir marta topshiriladi, raqamlar boshqalarga o‘tmasin
+    bad = lambda a: app.wrong(t, a) if tell and a and len(a) == len(t["types"]) else ""  # noqa: E731
     rows = lambda ts: [[a, b, rng.get(a, "")] for a, b in ts]  # noqa: E731
-    return {"hist": [[a["at"], a["pct"]] for a in at], "pct": p, "right": g.num(right), "all": n, "ok": ok, "bad": g.join(bad), "topics": rows(g.by_topic(t, m)),
+    return {"hist": [[a["at"], a["pct"]] for a in at], "pct": p, "right": g.num(right), "all": n, "ok": ok, "bad": bad(sub["answers"]), "lastbad": bad(json.loads(at[-1]["answers"] or "[]")), "topics": rows(g.by_topic(t, m)),
             "last": rows(at[-1]["topics"]), "prev": at[-2]["topics"] if len(at) > 1 else [], "ball": ball(app, t, st["id"], {})}
 
 

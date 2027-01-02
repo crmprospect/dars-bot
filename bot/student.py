@@ -300,17 +300,15 @@ async def submit(m: Message, d, app: App, quick=False):
         app.spawn(parents.tell(app, st, test, answers, prev))
         return await show(st, test, answers, out, prev)
     again = app.db.retry_at(test["id"], st["id"])
+    wrong = f"\n\n❌ Xato savollar: {x}" if (x := app.wrong(test, answers)) else ""      # har natijada raqami aytiladi, to‘g‘ri javobi aytilmaydi
     if ok:
-        wrong = [x for x, r_ in zip(g.labels(test["types"]), g.marks(test, answers)) if not r_]
-        out = "✅ " + out + MARK
-        if sec == "d" and wrong:        # dars testi yakunlanmaydi, xato raqamlari shu yerda aytiladi
-            out += "\n\n❌ Xato savollar: " + g.join(wrong)
+        out = "✅ " + out + MARK + wrong
     else:
         retry = "Muddat 1 soat o‘tmasdan tugaydi, shuning uchun qayta ishlashga vaqt qolmadi." if due and again >= due else \
             f"Shu mavzularni takrorlang. Soat {app.hour(again)} dan keyin pastdagi 🔁 tugma orqali qayta yuborasiz. Oldingi javoblaringiz titulda turadi."
         out = (f"⚠️ <b>Diqqat! Natijangiz {g.PASS}% dan past.</b>\n"
                + (f"{g.PASS}% olmaguningizcha keyingi dars testi ochilmaydi.\n\n" if sec == "d" else "\n") + out
-               + MARK + "\n\n" + retry)
+               + MARK + wrong + "\n\n" + retry)
     if ok:
         out += "\n\n🎉 Test siz uchun tugadi.\n\n" + app.pending_text(st)
     await show(st, test, answers, out, prev)

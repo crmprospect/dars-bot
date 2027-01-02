@@ -242,7 +242,7 @@ def accept(app, st, t, a, at) -> str:
     head = f"<b>{e(t['title'])}</b>: {n}/{len(a)} to‘g‘ri"
     if app.db.passed(t, st["id"]):
         return f"✅ {head}." + (f"\n❌ Xato savollar: {wrong}" if wrong else "") + "\n\n" + app.pending_text(st)
-    return (f"⚠️ {head}. Keyingi matn ochilishi uchun kamida {g.enough(t)} ta to‘g‘ri javob kerak.\n\n"
+    return (f"⚠️ {head}. Keyingi matn ochilishi uchun kamida {g.enough(t)} ta to‘g‘ri javob kerak.\n❌ Xato savollar: {wrong}\n\n"
             f"Matnni yana bir marta o‘qib chiqing. Soat {app.hour(app.db.retry_at(t['id'], st['id']))} dan keyin pastdagi 🔁 tugma orqali qayta ishlaysiz.")
 
 

@@ -146,17 +146,18 @@ function resultTab() {
 
 // ---- test oynasi
 function topicBars(rows, prev) { const o = Object.fromEntries(prev || []); return h("div", {className: "bars"}, rows.map(([n, p, q]) => bar1(n, p, q + (n in o && o[n] !== p ? `${q ? ", " : ""}oldin ${o[n]}%` : "")))); }
+const wrong = s => s ? h("p", {className: "note bad"}, h("b", {}, "Xato savollar"), s) : null;      // faqat raqami, to‘g‘ri javob bu yerga kelmaydi
 function testSheet(id, title) {
   sheet(title, async close => {
     const t = await api("my_test", {tid: id}), last = t.hist.at(-1), nd = need(t.sec), exam = t.sec === "e";
     const start = text => h("div", {className: "two"}, btn(text, () => { close(); answerSheet(t); }, "go")), chipsOf = t.hist.length > 1 && h("div", {className: "hist"}, t.hist.slice(-6).map(x => pill(x[1] + "%", color(x[1], nd))));
     if (t.state === "done" || t.state === "ended" && last) return [h("div", {className: "who"}, oct(t.pct, exam ? "n" : color(t.pct, nd), 1), h("div", {className: "tx"}, h("h3", {}, t.ball || (exam ? "Topshirdingiz" : t.ok ? "Testdan o‘tdingiz" : "Muddati tugagan")), h("p", {className: "sub"}, `${t.all} tadan ${t.right} tasi to‘g‘ri, ${when(last[0])}`), chipsOf)),
-      t.topics.length ? sec("Mavzular bo‘yicha", topicBars(t.topics)) : null, t.bad ? sec("Xato savollar", h("p", {}, t.bad)) : null, exam ? h("p", {className: "note"}, t.ball ? "Sertifikat testi bir marta topshiriladi." : "Sertifikat testi bir marta topshiriladi. Balli test hamma uchun tugagach chiqadi.") : null];
+      t.topics.length ? sec("Mavzular bo‘yicha", topicBars(t.topics)) : null, wrong(t.bad), exam ? h("p", {className: "note"}, t.ball ? "Sertifikat testi bir marta topshiriladi." : "Sertifikat testi bir marta topshiriladi. Balli test hamma uchun tugagach chiqadi.") : null];
     if (t.state === "ended") return h("p", {className: "note"}, h("b", {}, "Muddati tugagan"), "Siz bu testni topshirmagansiz.");
     if (t.state === "locked") return [h("div", {className: "note"}, h("b", {}, "Navbati kelmagan"), t.sec === "m" ? `Avval «${t.by.title}»da 5 ta savoldan kamida 4 tasini toping.` : `Avval «${t.by.title}» testidan kamida ${H.pass}% oling.`), h("div", {className: "two"}, btn(`${t.by.title.split(", ")[0]}ni ochish`, () => { close(); testSheet(t.by.id, t.by.title); }, "go"))];
     const late = t.due && t.again >= t.due;
     if (last) return [h("div", {className: "who"}, oct(t.pct, color(t.pct, nd), 1), h("div", {className: "tx"}, h("h3", {}, t.sec === "m" ? `${t.enough} tasi kerak edi` : `${H.pass}% ga yetmadi`), h("p", {className: "sub"}, !waits(t) ? "Hozir qayta ishlashingiz mumkin." : late ? "Muddat 1 soat o‘tmasdan tugaydi, qayta ishlashga vaqt qolmadi." : `Soat ${soat(t.again)} dan keyin qayta yuborasiz. Shungacha xato mavzularni takrorlang.`), chipsOf)),
-      t.last.length ? sec("Oxirgi urinish", topicBars(t.last, t.prev)) : null, waits(t) && late ? null : start(waits(t) ? "Javoblarni belgilab turish" : "Qayta ishlash")];
+      wrong(t.lastbad), t.last.length ? sec("Oxirgi urinish", topicBars(t.last, t.prev)) : null, waits(t) && late ? null : start(waits(t) ? "Javoblarni belgilab turish" : "Qayta ishlash")];
     return [h("p", {className: "sub"}, t.sec === "m" ? "Matnni o‘qib, savollarga javob berasiz." : "Savollar ustoz bergan varaqda, javobni shu yerda belgilaysiz."),
       sec("", [["Savollar", String(t.n)], exam ? ["Topshirish", "faqat bir marta"] : ["O‘tish", t.sec === "m" ? `${t.n} tadan ${t.enough} ta to‘g‘ri` : H.pass + "%"], ["Muddat", t.due ? until(t.due) : t.line ? "yo‘q, doim ochiq" : "yo‘q"], ...(t.sec !== "m" && t.names.length ? [["Mavzular", t.names.join(", ")]] : [])].map(([n, v]) => h("div", {className: "ln"}, h("span", {}, n), h("b", {style: "text-align:right"}, v)))), start(t.sec === "m" ? "Matnni ochish" : "Titulni ochish")];
   });
@@ -230,7 +231,7 @@ function resultSheet(t, r) {
   const p = r.hist.at(-1)[1], exam = t.sec === "e", good = !exam && p >= need(t.sec), rows = r.last, l = H.lines.find(x => x.items.some(i => i[0] === t.id)), next = good && l && l.cur !== t.id && openOf(l.cur);
   sheet("Natija", close => [h("div", {className: "mid"}, h("div", {className: "glaze" + (good ? " lit" : "")}, p + "%"), h("h3", {}, exam ? "Javobingiz qabul qilindi" : good ? (t.sec === "d" ? "Yangi koshin terildi" : "O‘tdingiz") : t.sec === "m" ? `${t.enough} tasi kerak edi` : `${H.pass}% ga yetmadi`),
       h("p", {}, exam ? "Sertifikat balli va daraja test hamma uchun tugagach chiqadi." : good ? (next ? `${next.title} ochildi.` : `${t.title} siz uchun tugadi.`) : t.due && r.again >= t.due ? "Muddat 1 soat o‘tmasdan tugaydi, qayta ishlashga vaqt qolmadi." : `Soat ${soat(r.again)} dan keyin qayta yuborasiz. Javoblaringiz saqlandi.`)),
-    rows.length ? sec("Mavzular bo‘yicha", topicBars(rows, r.prev)) : null, r.bad ? sec("Xato savollar", h("p", {}, r.bad)) : null,
+    wrong(r.lastbad), rows.length ? sec("Mavzular bo‘yicha", topicBars(rows, r.prev)) : null,
     h("div", {className: "two"}, btn("Yopish", close), next && btn("Keyingisini ochish", () => { close(); testSheet(next.id, next.title); }, "go"))]);
 }
 
