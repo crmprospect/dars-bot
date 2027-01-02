@@ -1,7 +1,6 @@
 """Boshqaruv sahifasi (docs/panel.html) uchun jonli ma’lumot. Har so‘rovda Telegram imzosi va ustoz raqami shu yerda tekshiriladi:
 sahifa manzilini bilgan begona odam hech narsa ko‘ra olmaydi. PANEL_URL qo‘yilmagan bo‘lsa, bu qism umuman yonmaydi."""
 import functools
-import html
 import json
 import logging
 import re
@@ -12,19 +11,16 @@ from urllib.parse import urlencode, urlsplit
 from aiohttp import web
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 
-from . import admin, admins, exam, parents, progress
+from . import admin, admins, exam, mypage, parents, progress
 from . import grading as g
 from .app import WEB_VERSION, App, e
+from .mypage import Bad, plain
 
 log = logging.getLogger("dars")
 PORT = 8080
 AGE = 24 * 3600                 # ochiq turgan sahifa shuncha vaqtdan keyin qayta ochiladi
 OPS = {}
 APP = web.AppKey("app", object)
-
-
-class Bad(Exception):
-    """Ustozga ko‘rsatiladigan izoh."""
 
 
 def op(f):
@@ -48,14 +44,14 @@ def url(app) -> str:
 
 # ---------------- kirish
 def who(app, auth) -> int:
-    """Imzosi to‘g‘ri, muddati o‘tmagan va ustoz bo‘lgan odamning raqami; aks holda 0."""
+    """Imzosi to‘g‘ri, muddati o‘tmagan ustoz yoki o‘quvchining raqami; aks holda 0."""
     try:
         d = safe_parse_webapp_init_data(app.bot.token, auth or "")
         uid = d.user.id if d.user else 0
         fresh = -300 < time.time() - d.auth_date.timestamp() < AGE
     except (ValueError, TypeError, AttributeError):
         return 0
-    return uid if fresh and app.is_admin(uid) else 0
+    return uid if fresh and (app.is_admin(uid) or app.db.by_tg(uid)) else 0
 
 
 async def handle(req: web.Request) -> web.Response:
@@ -67,11 +63,15 @@ async def handle(req: web.Request) -> web.Response:
     if req.method == "OPTIONS":
         return web.Response(status=204, headers=head)
     uid = who(app, req.headers.get("X-Init"))
+    no = {"error": "Sahifani yopib, botdagi tugmadan qayta oching."}
     if not uid:
-        return out({"error": "Sahifani yopib, botdagi «Boshqaruv» tugmasidan qayta oching."}, 403)
+        return out(no, 403)
     try:
         d = await req.json()
-        f = OPS.get(str(d.pop("op", ""))) if isinstance(d, dict) else None
+        name = str(d.pop("op", "")) if isinstance(d, dict) else ""
+        f = mypage.OPS.get(name) or OPS.get(name)
+        if name not in mypage.OPS and not app.is_admin(uid):        # o‘quvchi faqat o‘z sahifasining amallarini bajara oladi
+            return out(no, 403)
         if not f:
             raise Bad("Bunday amal yo‘q. Sahifani yangilang.")
         return out({"ok": await f(app, uid, **d)})
@@ -155,10 +155,6 @@ class Say:
 
     async def answer(self, text, **kw):
         self.out.append(plain(text))
-
-
-def plain(s) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", s))
 
 
 def lessons(app):

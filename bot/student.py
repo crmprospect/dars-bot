@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from . import grading as g
-from . import admins, health, joins, matn, parents, seed
+from . import admins, health, joins, matn, mypage, parents, seed
 from .app import MARK, B_ADMINS, B_GROUPS, B_PHONE, B_REFRESH, B_REPORT, B_STATS, B_TESTS, OLD_TESTS, App, e, ikb
 from .report import split
 
@@ -157,7 +157,10 @@ async def joined(m, app, tg):
     app.db.drop(f"join:{tg}")
     st = app.db.by_tg(tg)
     await m.answer(f"✅ {e(st['name'])}, siz «{e(app.db.group(st['group_id'])['name'])}» guruhidasiz.\n\n"
-                   + app.pending_text(st), reply_markup=app.menu(tg))
+                   + app.pending_text(st) + (f"\n\n📱 Darslaringiz, natijalaringiz va navbatdagi testingiz bitta sahifada: xabar yozish joyining yonidagi «{mypage.BUTTON}» tugmasi."
+                                             if app.cfg.panel_url and not app.is_admin(tg) else ""), reply_markup=app.menu(tg))
+    if app.cfg.panel_url and not app.is_admin(tg):
+        await mypage.button(app, tg)
 
 
 @r.message(F.text == B_REFRESH)
@@ -231,7 +234,11 @@ async def preview(m: Message, test, d, app: App):
         await m.answer(part, reply_markup=app.menu(m.from_user.id))
 
 
-async def submit(m: Message, d, app: App):
+async def submit(m: Message, d, app: App, quick=False):
+    """quick: o‘quvchining sahifasidan kelgan, sahifa rasm chizilib yuborilishini kutmaydi."""
+    async def show(*a):
+        app.spawn(app.send_result(*a)) if quick else await app.send_result(*a)
+
     uid = m.from_user.id
     st = app.db.by_tg(uid)
     try:
@@ -291,7 +298,7 @@ async def submit(m: Message, d, app: App):
         out = "✅ " + out + MARK + "\n\n🎓 Sertifikat balli va daraja test hamma uchun tugagach chiqadi" \
             + (f" (sizning guruhingizda {app.fmt(due)})." if due else ".")
         app.spawn(parents.tell(app, st, test, answers, prev))
-        return await app.send_result(st, test, answers, out, prev)
+        return await show(st, test, answers, out, prev)
     again = app.db.retry_at(test["id"], st["id"])
     if ok:
         wrong = [x for x, r_ in zip(g.labels(test["types"]), g.marks(test, answers)) if not r_]
@@ -306,7 +313,7 @@ async def submit(m: Message, d, app: App):
                + MARK + "\n\n" + retry)
     if ok:
         out += "\n\n🎉 Test siz uchun tugadi.\n\n" + app.pending_text(st)
-    await app.send_result(st, test, answers, out, prev)
+    await show(st, test, answers, out, prev)
     app.spawn(parents.tell(app, st, test, answers, prev))
     group, o = [s for s in app.db.students(st["group_id"]) if app.db.applies(test, s)], app.db.open_(test["id"], st["group_id"])
     if ok and not (o and o["closed_at"]) and all(app.db.passed(test, s["id"]) for s in group):

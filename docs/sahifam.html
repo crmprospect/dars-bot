@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Sahifam</title>
+<link rel="preload" href="kufi.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="panel.css?v=2">
+<link rel="stylesheet" href="sahifam.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="bayt.js?v=1"></script>
+</head>
+<body>
+<header class="top"><div class="wrap" id="head"></div></header>
+<main class="wrap page" id="main"></main>
+<nav class="nav" id="nav"></nav>
+<div id="toast" popover="manual" role="status"></div>
+<script>
+// O‘quvchining o‘z sahifasi. Ma’lumot har safar bot serveridan, Telegram imzosi bilan so‘raladi; to‘g‘ri javoblar bu yerga kelmaydi, javobni bot tekshiradi.
+const tg = window.Telegram && Telegram.WebApp, $ = id => document.getElementById(id), API = new URLSearchParams(location.search).get("api") || "";
+const S = {tab: "ho", line: {d: 0, m: 0}, all: 0, topics: 0};
+let H = null, skew = 0;        // server va telefon soati farqi
+function h(tag, props, ...kids) {
+  const x = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) k in x ? x[k] = v : v !== false && v != null && x.setAttribute(k, v);
+  x.append(...kids.flat(9).filter(v => v !== null && v !== undefined && v !== false && v !== ""));
+  return x;
+}
+const btn = (text, onclick, className = "alt", more) => h("button", {type: "button", className, onclick, ...more}, text);
+const STAR = "M50 0L64.6 14.6 85.4 14.6 85.4 35.4 100 50 85.4 64.6 85.4 85.4 64.6 85.4 50 100 35.4 85.4 14.6 85.4 14.6 64.6 0 50 14.6 35.4 14.6 14.6 35.4 14.6Z";
+const ICONS = {
+  home: "M4 21V11C4 6.5 9 5.5 12 2.5C15 5.5 20 6.5 20 11V21ZM9 21V15C9 13 11 12.6 12 11.4C13 12.6 15 13 15 15V21",
+  test: "M6 2.5H18V21.5H6ZM9.5 8.5A.9.9 0 1 0 9.5 6.7A.9.9 0 0 0 9.5 8.5ZM13 7.6H15.3M9.5 13A.9.9 0 1 0 9.5 11.2A.9.9 0 0 0 9.5 13ZM13 12.1H15.3M9.5 17.5A.9.9 0 1 0 9.5 15.7A.9.9 0 0 0 9.5 17.5ZM13 16.6H15.3",
+  book: "M12 6.5C10 4.7 6.5 4 3 4.5V18.5C6.5 18 10 18.7 12 20.5C14 18.7 17.5 18 21 18.5V4.5C17.5 4 14 4.7 12 6.5ZM12 6.5V20.5",
+  chart: "M3.5 20.5H20.5M6.5 17V12M12 17V4.5M17.5 17V8.5", x: "M6 6L18 18M18 6L6 18",
+  clock: "M12 21A9 9 0 1 0 12 3A9 9 0 0 0 12 21ZM12 7V12L15.5 14", redo: "M19.5 12A7.5 7.5 0 1 1 17 6.4M17.5 2.5V6.8H13.2",
+};
+const art = (html, cls) => { const x = h("span", {className: cls}); x.innerHTML = html; return x; };      // faqat shu fayldagi chizmalar
+const ic = n => art(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`, "ic");
+const tile = (c, kid) => h("span", {className: "tile " + c, "aria-hidden": "true"}, kid);
+const oct = (p, cls, big) => { const d = "M25 4H37.5L56 22.5V39.5L37.5 56H22.5L4 39.5V22.5L22.5 4H25", x = art(`<svg viewBox="0 0 60 60" aria-hidden="true"><path d="${d}"/><path d="${d}" pathLength="100" stroke-dasharray="${+p || 0} 101"${+p ? "" : ' style="stroke:none"'}/></svg>`, `oct ${cls}${big ? " big" : ""}`); x.append(h("b", {}, p == null ? "–" : p + "%")); return x; };
+const block = (title, right, ...kids) => h("section", {className: "block"}, h("div", {className: "h"}, h("h2", {}, title), right || ""), ...kids);
+const card = (lead, name, small, end, on) => h("button", {className: "card", type: "button", onclick: on}, lead, h("span", {className: "tx"}, h("b", {}, name), small && h("small", {}, small)), end || h("span"));
+const pill = (text, cls) => h("span", {className: "pill " + cls}, text);
+const sec = (name, ...kids) => h("section", {className: "sec"}, name && h("h3", {}, name), ...kids);
+const tabs = (opts, cur, on) => h("div", {className: "tabs", role: "tablist"}, opts.map(([v, n]) => btn(n, () => on(v), "", {role: "tab", "aria-selected": String(v === cur)})));
+const color = (p, need = H.pass) => p == null ? "n" : p >= need ? "g" : p >= H.weak ? "a" : "r", need = s => s === "m" ? 80 : H.pass;
+const bar1 = (name, p, note) => h("div", {className: "bar1"}, h("span", {}, name), h("b", {className: color(p)}, p + "%"), h("i", {className: color(p), style: `--p:${+p || 0}%`}), note && h("small", {}, note));
+const bare = () => art(`<svg viewBox="0 0 400 200" aria-hidden="true">${Array.from({length: 8}, (_, i) => `<path transform="translate(${i % 4 * 100} ${i > 3 ? 100 : 0})" d="${STAR}" fill="none" stroke="#c9966c" stroke-width="4" stroke-dasharray="9 7"/>`).join("")}</svg>`, "");
+const empty = (title, text, ...kids) => h("div", {className: "void"}, bare(), h("h3", {}, title), h("p", {}, text), ...kids);
+const wait = () => h("div", {className: "load", "aria-label": "Ochilmoqda"}, h("i"), h("i"), h("i"));
+const OYLAR = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"], KUN = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
+const now = () => Date.now() / 1000 + skew, vaqt = d => `${String(d.getHours()).padStart(2, 0)}:${String(d.getMinutes()).padStart(2, 0)}`, soat = ts => vaqt(new Date(ts * 1000 + 59e3));
+function when(ts) {
+  const d = new Date(ts * 1000), n = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), k = Math.round((day(n) - day(d)) / 864e5);
+  return k === 0 ? "bugun" : k === 1 ? "kecha" : k === -1 ? "ertaga" : `${d.getDate()}-${OYLAR[d.getMonth()]}`;
+}
+const until = ts => `${when(ts)} ${vaqt(new Date(ts * 1000))} gacha`;
+let timer;
+function toast(text, bad) {
+  const t = $("toast"); t.textContent = text; t.className = bad ? "bad" : "";
+  try { t.hidePopover(); } catch (e) {} try { t.showPopover(); } catch (e) {}
+  clearTimeout(timer); timer = setTimeout(() => { try { t.hidePopover(); } catch (e) {} }, bad ? 6000 : 4000);
+}
+async function api(op, args) {
+  let r, d;
+  if (!/^https:\/\/|^http:\/\/localhost:/.test(API)) throw Error("Sahifani botdagi «Sahifam» tugmasidan oching.");
+  try {
+    r = await fetch(API + "/api", {method: "POST", headers: {"Content-Type": "application/json", "X-Init": tg ? tg.initData : ""}, body: JSON.stringify({op, ...args})});
+    d = await r.json();
+  } catch (e) { throw Object.assign(Error("Server javob bermadi. Internetni tekshirib, qayta urining. Shoshilinch bo‘lsa, testni botdagi pastki tugmalardan oching."), {lost: 1}); }
+  if (d.error) throw Error(d.error);
+  if (d.ok && d.ok.now) skew = d.ok.now - Date.now() / 1000;
+  return d.ok;
+}
+const store = {get: k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch (e) { return []; } }, put: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }};
+
+// ---- pastdan chiqadigan oynalar
+const stack = [];
+const back = () => { try { stack.length ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {} };
+function sheet(title, body, cls = "sheet2") {
+  const d = h("dialog", {className: cls}), close = () => d.open && d.close(), top = () => h("div", {className: "hd"}, h("h2", {}, title), btn(ic("x"), close, "x", {"aria-label": "Yopish"}));
+  const put = x => { const y = d.scrollTop; d.replaceChildren(top(), ...[x].flat(9).filter(Boolean)); d.scrollTop = y; };
+  const fill = async () => {
+    try { let x = body(close); if (x.then) { put(wait()); x = await x; } put(x); }
+    catch (e) { d.replaceChildren(top(), h("p", {className: "note bad"}, e.message), h("div", {className: "two"}, btn("Qayta urinish", fill, "go"))); }
+  };
+  d.onclick = e => e.target === d && cls !== "full" && close();
+  d.onclose = () => { stack.splice(stack.indexOf(d), 1); d.remove(); back(); };
+  document.body.append(d); d.showModal(); stack.push(d); back(); fill();
+}
+
+// ---- 1. Asosiy
+const brand = () => h("div", {className: "brand"}, h("img", {src: "logo.webp", alt: "", width: 44, height: 44}), h("div", {}, h("b", {}, "Prospect"), h("span", {}, H ? H.group : "o‘quv markazi")));
+function head(title, strip, whole) { $("head").replaceChildren(...(whole ? [whole] : [h("div", {className: "bar"}, h("h1", {}, title)), strip || h("div", {className: "gap"})])); }
+// peshtoq: devordagi sirlangan koshinlar = o‘tilgan darslar, darvozasi = navbatdagi test
+function portal(part, inside) {
+  const at = [];
+  for (let y = 6; y >= 0; y--) for (let x = 0; x < 10; x++) { const cx = x * 40 + 20, cy = y * 40 + 20, dx = Math.abs(cx - 200); if (!(dx < 118 && cy > 20 + dx * .78)) at.push([x * 40, y * 40]); }
+  const lit = part ? Math.max(1, Math.round(at.length * part)) : 0, C3 = ["#12a0aa", "#2f59c9", "#8fd5d6", "#12a0aa", "#f5b82e", "#2f59c9", "#12a0aa"];
+  return h("div", {className: "port"}, art(`<svg viewBox="0 0 400 280" aria-hidden="true">${at.map(([x, y], i) => `<path transform="translate(${x} ${y}) scale(.4)" d="${STAR}" ${i < lit ? `class="lit" style="animation-delay:${i * 18}ms" fill="${C3[(i * 5 + (i >> 2)) % 7]}"` : 'fill="#0d7b88" fill-opacity=".38" stroke="#5fb3b8" stroke-opacity=".5" stroke-width="2"'}/>`).join("")}<path d="M98 280V146C98 90 158 72 200 26C242 72 302 90 302 146V280Z" fill="#f5b82e"/><path d="M104 280V147C104 95 161 77 200 35C239 77 296 95 296 147V280Z" fill="#084f5c"/><path d="M111 280V149C111 102 164 84 200 47C236 84 289 102 289 149V280Z" fill="#fff"/></svg>`, ""), inside);
+}
+const num = (v, n, c) => h("div", {}, h("b", {className: c || ""}, v), h("span", {}, n));
+const waits = o => o.again > now(), lines = s => H.lines.filter(l => l.sec === s), openOf = id => H.open.find(o => o.id === id);
+const state = o => o.pct == null ? (o.due ? until(o.due) : `${o.n} ta savol`) : waits(o) ? (o.due && o.again >= o.due ? `${o.pct}%, qayta ishlashga vaqt qolmadi` : `${o.pct}%, soat ${soat(o.again)} dan keyin qayta`) : `${o.pct}%, qayta ishlash mumkin` + (o.due ? `, ${until(o.due)}` : "");
+const tone = (s, title) => s === "m" ? ["c3", "c2", "c5"][Math.max(0, lines("m").findIndex(l => title.toLowerCase().endsWith(l.name.slice(0, -3).toLowerCase()))) % 3] : s === "d" ? "c1" : "c4";
+const openCard = o => card(tile(waits(o) ? "c0" : tone(o.sec, o.title), ic(waits(o) ? "clock" : o.pct != null ? "redo" : o.sec === "m" ? "book" : o.sec === "d" ? "test" : "clock")), o.title, state(o), "", () => testSheet(o.id, o.title));
+function homeTab() {
+  const d = new Date(), hi = d.getHours() < 5 || d.getHours() > 17 ? "Xayrli kech" : d.getHours() < 11 ? "Xayrli tong" : "Xayrli kun", ls = lines("d").flatMap(l => l.items), ok = ls.filter(i => i[3]).length;
+  const own = H.open.filter(o => o.line), due = H.open.filter(o => !o.line), t = own.find(o => !waits(o)) || own[0], weak = H.topics.filter(x => x[1] < H.pass).slice(0, 3), bayt = BAYT[(d.getDate() - 1) % BAYT.length], first = H.name.split(" ")[1] || H.name;
+  const gate = t ? h("div", {className: "in gate" + (t.title.split(",")[0].length > 8 ? " long" : "")}, h("span", {}, "Navbatdagi test"), h("b", {}, t.title.split(", ")[0]), h("span", {}, waits(t) ? `soat ${soat(t.again)} da ochiladi` : t.level ? `${t.level}-daraja` : `${t.n} ta savol`), btn(t.pct != null ? "Qayta ishlash" : "Boshlash", () => testSheet(t.id, t.title), "")) : h("div", {className: "in gate long"}, h("b", {}, H.done.length ? "Hammasi o‘tildi" : "Test hali yo‘q"));
+  head("", "", h("div", {}, brand(), h("div", {className: "hero"}, h("div", {className: "hi"}, h("h1", {}, `${hi}, ${first}!`), h("p", {}, `${KUN[d.getDay()]}, ${d.getDate()}-${OYLAR[d.getMonth()]}. ` + (ok ? `Devoringizda ${ok} ta koshin bor, har o‘tilgan dars testi yana bittasini qo‘shadi.` : H.start > 1 ? `Guruhingiz ${H.start}-darsda, siz ham shu darsdan boshlaysiz.` : "Har o‘tilgan dars testi devoringizga bitta koshin qo‘yadi."))), portal(ls.length ? ok / ls.length : 0, gate))));
+  return [due.map(o => h("button", {type: "button", className: "due", onclick: () => testSheet(o.id, o.title)}, tile("", ic("clock")), h("span", {}, h("b", {}, o.title), h("small", {}, `Ustoz ochgan, ${state(o)}`)), h("span"))),
+    H.avg == null ? null : h("div", {className: "figs box", style: "padding:0"}, num(H.avg + "%", "o‘rtacha natija", color(H.avg)), num(String(ok), "o‘tgan dars testi"), num(String(H.done.length), "ishlagan test va matn")),
+    own.length ? block("Hozir ochiq", "", h("div", {className: "cards"}, own.map(openCard))) : null,
+    weak.length ? block("Shularni takrorlang", btn("Hamma mavzu", () => go("na"), "link"), h("div", {className: "box bars"}, weak.map(x => bar1(x[0], x[1])))) : null,
+    h("section", {className: "bayt", "aria-label": "Kun bayti"}, h("p", {}, bayt[1]), h("p", {}, bayt[2]), h("small", {}, `${bayt[0]}. Kun bayti`))];
+}
+// ---- 2–3. Koshin devor: darslar va matnlar
+function wall(l) {
+  const c = openOf(l.cur), ok = l.items.filter(i => i[3]).length, base = l.sec === "m" ? l.name.slice(0, -3).toLowerCase() : "dars", title = i => `${i[1]}-${base}` + (l.level ? `, ${l.level}-daraja` : "");
+  return [c && h("div", {className: "cards"}, openCard(c)),
+    h("div", {}, h("div", {className: "wall"}, h("div", {className: "stars"}, l.items.map(i => { const [id, n, p, good] = i, me = id === l.cur; return h("button", {type: "button", className: good ? "done" : me ? (p != null ? "redo here" : "now here") : "", onclick: () => testSheet(id, title(i)), "aria-label": `${title(i)}: ${good ? p + "%" : me ? "navbatdagi" : "hali yopiq"}`}, String(n), (good || me && p != null) && h("small", {}, p + "%")); }))),
+      h("div", {className: "key"}, [["var(--kob)", "o‘tilgan"], c && c.pct != null ? ["#b3471f", "qayta ishlanadi"] : ["#0b7f8b", "navbatdagi"], ["var(--clay)", "hali yopiq"]].map(([c, n]) => h("span", {}, h("i", {style: `--k:${c}`}), n))),
+      h("p", {className: "sub", style: "margin-top:12px"}, `${l.items.length} ta ${base}dan ${ok} tasi o‘tildi.` + (ok === l.items.length ? "" : l.sec === "m" ? " 5 ta savoldan 4 tasini topsangiz, keyingisi ochiladi." : ` ${H.pass}% olsangiz, keyingi dars ochiladi.`)))];
+}
+function walls(s, title, none) {
+  const ls = lines(s), i = Math.min(S.line[s], ls.length - 1);
+  head(title, ls.length > 1 && tabs(ls.map((l, k) => [k, l.name]), i, v => { S.line[s] = v; draw(); }));
+  return ls.length ? wall(ls[i]) : empty(none, "Ustoz qo‘shgach, shu yerda chiqadi.");
+}
+const lessonTab = () => [...[walls("d", "Darslar", "Dars testi hali yo‘q")].flat(), H.given.length ? block("Ustoz ochgan testlar", "", h("div", {className: "cards"}, H.given.map(t => !t.ok && openOf(t.id) ? openCard(openOf(t.id)) :
+  card(tile("c0", ic("clock")), t.title, t.ball || (t.pct == null ? "muddati tugagan, topshirilmagan" : t.sec === "e" ? (t.ended ? "topshirdingiz" : "topshirdingiz, balli test tugagach chiqadi") : t.ok ? "o‘tdingiz" : "muddati tugagan"), t.pct == null ? "" : pill(t.pct + "%", t.sec === "e" ? "n" : color(t.pct)), () => testSheet(t.id, t.title))))) : null];
+// ---- 4. Natijalar
+function resultTab() {
+  head("Natijalar");
+  const rows = H.done, nxt = H.open[0];
+  if (!rows.length) return empty("Hali natija yo‘q", "Birinchi testni ishlaganingizdan keyin foizingiz va mavzular tahlili shu yerda chiqadi.", nxt && btn("Navbatdagi testni ochish", () => testSheet(nxt.id, nxt.title), "go"));
+  const ts = H.topics, good = rows.filter(r => r.ok).length;
+  return [h("div", {className: "box sum"}, oct(H.avg, color(H.avg), 1), h("div", {}, h("h3", {}, "O‘rtacha natija"), h("p", {className: "sub"}, `${rows.length} ta test va matn ishladingiz, ${good} tasidan o‘tdingiz.`))),
+    ts.length ? block("Mavzular", ts.length > 6 && btn(S.topics ? "Qisqartirish" : `Hammasi, ${ts.length} ta`, () => { S.topics = !S.topics; draw(); }, "link"), h("div", {className: "box bars"}, (S.topics ? ts : ts.slice(0, 6)).map(x => bar1(x[0], x[1])))) : null,
+    block("Ishlagan testlarim", "", h("div", {className: "cards"}, (S.all ? rows : rows.slice(0, 8)).map(t => card(oct(t.pct, t.sec === "e" ? "n" : color(t.pct, need(t.sec))), t.title, [when(t.at), t.ball || (t.tries > 1 && `${t.tries} urinishda`), !t.ok && openOf(t.id) && "qayta ishlanadi"].filter(Boolean).join(", "), "", () => testSheet(t.id, t.title)))), rows.length > 8 && h("div", {className: "two"}, btn(S.all ? "Qisqartirish" : `Yana ${rows.length - 8} ta natija`, () => { S.all = !S.all; draw(); })))];
+}
+
+// ---- test oynasi
+function topicBars(rows, prev) { const o = Object.fromEntries(prev || []); return h("div", {className: "bars"}, rows.map(([n, p, q]) => bar1(n, p, q + (n in o && o[n] !== p ? `${q ? ", " : ""}oldin ${o[n]}%` : "")))); }
+function testSheet(id, title) {
+  sheet(title, async close => {
+    const t = await api("my_test", {tid: id}), last = t.hist.at(-1), nd = need(t.sec), exam = t.sec === "e";
+    const start = text => h("div", {className: "two"}, btn(text, () => { close(); answerSheet(t); }, "go")), chipsOf = t.hist.length > 1 && h("div", {className: "hist"}, t.hist.slice(-6).map(x => pill(x[1] + "%", color(x[1], nd))));
+    if (t.state === "done" || t.state === "ended" && last) return [h("div", {className: "who"}, oct(t.pct, exam ? "n" : color(t.pct, nd), 1), h("div", {className: "tx"}, h("h3", {}, t.ball || (exam ? "Topshirdingiz" : t.ok ? "Testdan o‘tdingiz" : "Muddati tugagan")), h("p", {className: "sub"}, `${t.all} tadan ${t.right} tasi to‘g‘ri, ${when(last[0])}`), chipsOf)),
+      t.topics.length ? sec("Mavzular bo‘yicha", topicBars(t.topics)) : null, t.bad ? sec("Xato savollar", h("p", {}, t.bad)) : null, exam ? h("p", {className: "note"}, t.ball ? "Sertifikat testi bir marta topshiriladi." : "Sertifikat testi bir marta topshiriladi. Balli test hamma uchun tugagach chiqadi.") : null];
+    if (t.state === "ended") return h("p", {className: "note"}, h("b", {}, "Muddati tugagan"), "Siz bu testni topshirmagansiz.");
+    if (t.state === "locked") return [h("div", {className: "note"}, h("b", {}, "Navbati kelmagan"), t.sec === "m" ? `Avval «${t.by.title}»da 5 ta savoldan kamida 4 tasini toping.` : `Avval «${t.by.title}» testidan kamida ${H.pass}% oling.`), h("div", {className: "two"}, btn(`${t.by.title.split(", ")[0]}ni ochish`, () => { close(); testSheet(t.by.id, t.by.title); }, "go"))];
+    const late = t.due && t.again >= t.due;
+    if (last) return [h("div", {className: "who"}, oct(t.pct, color(t.pct, nd), 1), h("div", {className: "tx"}, h("h3", {}, t.sec === "m" ? `${t.enough} tasi kerak edi` : `${H.pass}% ga yetmadi`), h("p", {className: "sub"}, !waits(t) ? "Hozir qayta ishlashingiz mumkin." : late ? "Muddat 1 soat o‘tmasdan tugaydi, qayta ishlashga vaqt qolmadi." : `Soat ${soat(t.again)} dan keyin qayta yuborasiz. Shungacha xato mavzularni takrorlang.`), chipsOf)),
+      t.last.length ? sec("Oxirgi urinish", topicBars(t.last, t.prev)) : null, waits(t) && late ? null : start(waits(t) ? "Javoblarni belgilab turish" : "Qayta ishlash")];
+    return [h("p", {className: "sub"}, t.sec === "m" ? "Matnni o‘qib, savollarga javob berasiz." : "Savollar ustoz bergan varaqda, javobni shu yerda belgilaysiz."),
+      sec("", [["Savollar", String(t.n)], exam ? ["Topshirish", "faqat bir marta"] : ["O‘tish", t.sec === "m" ? `${t.n} tadan ${t.enough} ta to‘g‘ri` : H.pass + "%"], ["Muddat", t.due ? until(t.due) : t.line ? "yo‘q, doim ochiq" : "yo‘q"], ...(t.sec !== "m" && t.names.length ? [["Mavzular", t.names.join(", ")]] : [])].map(([n, v]) => h("div", {className: "ln"}, h("span", {}, n), h("b", {style: "text-align:right"}, v)))), start(t.sec === "m" ? "Matnni ochish" : "Titulni ochish")];
+  });
+}
+
+// ---- javob berish: titul (docs/index.html) va matn (docs/matn.html) bilan bir xil tuzilish, belgilangan javoblar ham bitta joyda saqlanadi
+const LET = {4: "ABCD", 6: "ABCDEF", m: "ABCDEF"}, PARTS = {p: ["a", "b"], m: [" (33)", " (34)", " (35)"]};
+const guard = on => { try { on ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation(); } catch (e) {} };
+function rich(box, s) { const p = String(s).split("**"), ok = p.length % 2; p.forEach((x, i) => { if (x) box.append(ok && i % 2 ? h("b", {}, x) : x); }); return box; }
+async function unlock(f) {
+  const [name, key] = f.split("."), raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)), r = await fetch(`m/${encodeURIComponent(name)}.bin`);
+  if (!r.ok) throw Error();
+  const d = new Uint8Array(await r.arrayBuffer()), k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: d.slice(0, 12)}, k, d.slice(12))));
+}
+function answerSheet(t) {
+  const text = t.sec === "m";
+  if (text && !t.web) return toast("Bu matnni botdagi 📖 tugmadan oching.", 1);
+  const types = t.types.split(",").flatMap(x => { const [k, n] = x.split("*"); return Array(Math.min(+n || 0, 400) * (PARTS[k] || [0]).length).fill(k); });
+  let qn = 0, part = 0, body = null;
+  const rows = types.map((k, i) => { part = PARTS[k] && types[i - 1] === k && part + 1 < PARTS[k].length ? part + 1 : 0; if (!part) qn++; return [qn, part]; }), labels = types.map((k, i) => rows[i][0] + (PARTS[k] ? PARTS[k][rows[i][1]] : ""));
+  const key = text ? `matn:${t.web}:${H.sid}` : `titul:${t.id}:${H.sid}`, old = store.get(key), a = types.map((k, i) => typeof old[i] !== "string" ? "" : LET[k] ? (LET[k].includes(old[i] || "-") ? old[i] : "") : old[i].toUpperCase());
+  const count = h("b"), left = () => a.map((x, i) => x.trim() ? 0 : labels[i]).filter(Boolean), els = [];
+  const save = i => { store.put(key, a); count.textContent = a.filter(x => x.trim()).length; if (i != null) els[i].classList.remove("miss"); };
+  const buzz = () => { try { tg.HapticFeedback.selectionChanged(); } catch (e) {} };
+  const choice = (i, c, box, cls, kid) => btn(kid, () => { a[i] = a[i] === c && !text ? "" : c; box.querySelectorAll("[data-c]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.c === a[i]))); save(i); buzz(); }, cls, {"aria-pressed": String(a[i] === c), "aria-label": cls ? null : c, "data-c": c});
+  const miss = () => els.forEach((x, i) => x.classList.toggle("miss", !a[i].trim()));
+  const titul = () => { let box = null; const out = []; types.forEach((k, i) => {
+    const row = els[i] = h("div", {className: "q" + (k !== "m" && rows[i][0] % 10 === 0 && i + 1 < types.length && rows[i + 1][0] !== rows[i][0] ? " ten" : ""), role: "group", "aria-label": `${labels[i]}-savol`}, h("b", {}, k === "m" ? String(33 + rows[i][1]) : labels[i]));
+    if (LET[k]) { const bs = h("div"); [...LET[k]].forEach(c => bs.append(choice(i, c, bs, "", h("i", {}, c)))); row.append(bs); }
+    else row.append(h("input", {value: a[i], maxLength: 100, placeholder: "Javobni yozing", autocomplete: "off", autocapitalize: "characters", spellcheck: false, "aria-label": `${labels[i]}-savol javobi`, oninput() { a[i] = this.value.toUpperCase(); save(i); }}));
+    if (k === "m") { if (!rows[i][1]) out.push(box = h("section", {className: "tri"}, h("h3", {}, `${rows[i][0]}-savol`))); box.append(row); } else out.push(row);
+  }); return out; };
+  const reading = b => [h("h3", {className: "nom"}, b.nom), b.muallif && h("p", {className: "sub"}, b.muallif),
+    b.matn.map(([n, x]) => h("div", {className: "par"}, n && h("b", {}, n), h("div", {}, x.split("\n").map((l, _, all) => rich(h("p", {className: all.length > 1 ? "misra" : ""}), l))))),
+    b.jadval && h("div", {className: "tab"}, h("table", {}, h("caption", {}, b.jadval.sarlavha), h("tbody", {}, b.jadval.qatorlar.map((r, i) => h("tr", {}, r.map((c, j) => rich(h(i && j ? "td" : "th"), c))))))),
+    b.lugat && h("p", {className: "note"}, h("b", {}, "Lug‘at"), b.lugat),
+    b.savollar.map(([q, os], i) => { const box = els[i] = h("section", {className: "ask"}, rich(h("h4", {}, `${i + 1}. `), q)); os.forEach((o, k) => box.append(choice(i, "ABCD"[k], box, "var", [h("i", {}, "ABCD"[k]), rich(h("span"), o)]))); return box; })];
+  sheet(t.title, close => {
+    if (text && !body) return unlock(t.web).then(b => { body = b; return sheetBody(close); }, () => { throw Error("Matn ochilmadi. Internetni tekshirib, qayta urining."); });
+    return sheetBody(close);
+  }, "full");
+  function sheetBody(close) {
+    const x = text ? reading(body) : titul(); save();
+    return [waits(t) && h("p", {className: "note bad"}, `Soat ${soat(t.again)} dan keyin yuborasiz. Belgilagan javoblaringiz saqlanadi.`), x, h("div", {className: "foot"}, h("span", {}, count, ` / ${types.length} belgilandi`), btn("Yuborish", () => {
+      const l = left();
+      if (waits(t)) return toast(`Soat ${soat(t.again)} dan keyin yuborasiz. Javoblaringiz saqlanib turibdi.`, 1);
+      if (text && l.length) { miss(); return toast(`Belgilanmagan savol: ${l.join(", ")}.`, 1); }
+      sheet("Javoblarni yuborasizmi?", no => [h("p", {}, l.length ? `${l.length} ta javob belgilanmagan: ${l.slice(0, 15).join(", ")}${l.length > 15 ? " va boshqalar" : ""}.` : "Hamma savol belgilangan."),
+        h("p", {className: "sub", style: "margin-top:6px"}, t.sec === "e" ? "Bu test bir marta topshiriladi. Yuborgandan keyin javobni o‘zgartirib bo‘lmaydi." : `Natija ${text ? t.enough + " tadan kam" : H.pass + "% dan past"} bo‘lsa, 1 soatdan keyin qayta ishlaysiz.`),
+        h("div", {className: "two"}, btn("Qaytish", () => { no(); miss(); }), btn("Ha, yuborish", async ev => {
+          const b = ev.currentTarget; if (b.disabled) return; b.disabled = true; b.textContent = "Yuborilmoqda…";
+          try { const r = await send(t, a.map(x => x.trim())); guard(0); no(); close(); await load(); resultSheet(t, r); }
+          catch (e) { no(); toast(e.message, 1); load(1); }
+        }, "go"))]);
+    }, "go"))];
+  }
+  guard(1); const d = stack.at(-1), was = d.onclose; d.onclose = () => { guard(0); was(); };
+}
+// javob yetib borib, natijasi yo‘lda yo‘qolgan bo‘lishi mumkin: avval shu tekshiriladi
+async function send(t, a) {
+  try { return await api("my_send", {tid: t.id, a}); }
+  catch (e) {
+    if (!e.lost) throw e;
+    let r = null; try { r = await api("my_test", {tid: t.id}); } catch (x) {}
+    if (r && r.hist.length > t.hist.length) return r;
+    throw Error(r ? "Javob yetib bormadi, internet uzilgan. Yana bir marta «Yuborish»ni bosing." : "Internet uzildi. Javoblaringiz telefonda saqlanib turibdi, internet kelgach qayta yuboring.");
+  }
+}
+function resultSheet(t, r) {
+  const p = r.hist.at(-1)[1], exam = t.sec === "e", good = !exam && p >= need(t.sec), rows = r.last, l = H.lines.find(x => x.items.some(i => i[0] === t.id)), next = good && l && l.cur !== t.id && openOf(l.cur);
+  sheet("Natija", close => [h("div", {className: "mid"}, h("div", {className: "glaze" + (good ? " lit" : "")}, p + "%"), h("h3", {}, exam ? "Javobingiz qabul qilindi" : good ? (t.sec === "d" ? "Yangi koshin terildi" : "O‘tdingiz") : t.sec === "m" ? `${t.enough} tasi kerak edi` : `${H.pass}% ga yetmadi`),
+      h("p", {}, exam ? "Sertifikat balli va daraja test hamma uchun tugagach chiqadi." : good ? (next ? `${next.title} ochildi.` : `${t.title} siz uchun tugadi.`) : t.due && r.again >= t.due ? "Muddat 1 soat o‘tmasdan tugaydi, qayta ishlashga vaqt qolmadi." : `Soat ${soat(r.again)} dan keyin qayta yuborasiz. Javoblaringiz saqlandi.`)),
+    rows.length ? sec("Mavzular bo‘yicha", topicBars(rows, r.prev)) : null, r.bad ? sec("Xato savollar", h("p", {}, r.bad)) : null,
+    h("div", {className: "two"}, btn("Yopish", close), next && btn("Keyingisini ochish", () => { close(); testSheet(next.id, next.title); }, "go"))]);
+}
+
+const TABS = [["ho", "Asosiy", homeTab, "home"], ["da", "Darslar", lessonTab, "test"], ["ma", "Matnlar", () => walls("m", "Matnlar", "Matn hali yo‘q"), "book"], ["na", "Natijalar", resultTab, "chart"]];
+const go = k => { S.tab = k; scrollTo(0, 0); draw(); };
+function draw() {
+  $("nav").replaceChildren(brand(), ...TABS.map(([k, n, , i]) => btn([ic(i), h("span", {}, n)], () => go(k), "", k === S.tab ? {"aria-current": "page"} : {})));
+  $("main").replaceChildren(...[TABS.find(t => t[0] === S.tab)[2]()].flat(9).filter(Boolean));
+}
+let got = 0;
+async function load(quiet) {
+  try { H = await api("my_home"); got = Date.now(); draw(); }
+  catch (e) { if (H) return quiet || toast(e.message, 1); head("Sahifam"); $("main").replaceChildren(empty("Sahifa ochilmadi", e.message, btn("Qayta urinish", load, "go"))); }
+}
+const theme = () => { document.documentElement.dataset.theme = tg && tg.colorScheme && tg.platform !== "unknown" ? tg.colorScheme : matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light"; try { tg.setHeaderColor("#0a6674"); } catch (e) {} };
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && H && !stack.length && Date.now() - got > 30000 && load());       // qaytib kirganda yangilanadi
+setInterval(() => H && !stack.length && document.visibilityState === "visible" && H.open.some(o => o.again * 1000 > got + skew * 1000 && !waits(o)) && load(), 20000);        // kutish vaqti tugadi
+theme(); $("main").append(wait());
+if (tg) { try { tg.onEvent("themeChanged", theme); } catch (e) {} try { tg.ready(); tg.expand(); tg.disableVerticalSwipes(); tg.BackButton.onClick(() => stack.length && stack.at(-1).close()); } catch (e) {} }
+load();
+</script>
+</body>
+</html>

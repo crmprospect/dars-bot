@@ -22,6 +22,9 @@ Ustozda ham titul tugmalari bor: undan yuborilgan javob tekshiriladi, lekin saql
 ## Boshqaruv sahifasi
 Ustozning hamma menyusi veb sahifada: `docs/panel.html` (Render), ma’lumotni bot serveridan oladi (`bot/panel.py`). Har so‘rovda Telegram imzosi va admin ekani (`ADMIN_IDS` yoki bazadagi qo‘shimcha adminlar) tekshiriladi, sahifada va repoda hech qanday ma’lumot saqlanmaydi. Serverda bir marta yoqiladi: `bash ~/dars-bot/deploy/panel.sh` (443-port tashqaridan ochiq bo‘lsin; domen kerak emas), o‘chirish: `... panel.sh off`. Yoqilgach, botda «Boshqaruv» tugmasi chiqadi. Botdagi tugmalar avvalgidek ishlaydi.
 
+## O‘quvchining sahifasi
+Botga ulangan o‘quvchining chatida «Sahifam» tugmasi turadi (`docs/sahifam.html`, `bot/mypage.py`): navbatdagi testi, darslari, matnlari va natijalari bitta joyda, titul va matnlar ham shu sahifaning o‘zida ochiladi. Boshqaruv sahifasi bilan bitta manzilda ishlaydi: `PANEL_URL` bo‘lmasa, tugma chiqmaydi. O‘quvchi kimligi faqat Telegram imzosidan olinadi, u `my_` amallaridan boshqasini bajara olmaydi, to‘g‘ri javoblar sahifaga yuborilmaydi. Javob chatdagi bilan bitta qoidada tekshiriladi va natijasi chatga ham boradi. Chatdagi tugmalar avvalgidek ishlaydi. Tugma 15 soniyada bir tekshiriladi (`sync`): chiqarilgan o‘quvchidan o‘zi olinadi.
+
 ## Yangi dars qo‘shish
 Repo ochiq, shuning uchun test kaliti faqat shifrlangan holda qo‘yiladi: `python tools/shifrla.py KALIT_FAYLI dars.json testlar/2-dars.enc`, keyin `main` ga push. `.json` hujjatdan tayyorlanadi. Bot yangilanganda darsni o‘zi yuklaydi va navbati yetgan o‘quvchilarga xabar beradi. Shifr kaliti va `.json` repoga qo‘yilmaydi.
 

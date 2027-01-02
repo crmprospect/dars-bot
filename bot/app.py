@@ -16,7 +16,7 @@ from . import progress, report
 
 log = logging.getLogger("dars")
 e = html.escape
-WEB_VERSION = "12"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
+WEB_VERSION = "13"         # sahifa o‘zgarganda oshiring, Telegram keshi yangilanadi
 B_TESTS, B_GROUPS, B_NEW, B_REFRESH, B_PHONE, B_STATS = "📝 Testlar", "👥 Guruhlar", "➕ Yangi test", "🔄 Yangilash", "📱 Telefon raqamimni yuborish", "📊 Bilim tahlilim"
 B_REPORT, B_ADMINS = "📊 Hisobot", "🔑 Adminlar"
 MARK = "\n\n\0"             # natija matnida mavzular tahlilining o‘rni: rasm ketsa bo‘sh qoladi, ketmasa matn bo‘lib yoziladi
@@ -533,8 +533,9 @@ class App:
                 await self.finish(o["test_id"], o["group_id"], "muddat tugadi")
         for tid, gids in exams.items():
             await self.finish_exam(tid, gids, "muddat tugadi")
-        from . import parents, remind
+        from . import mypage, parents, remind
         self.spawn(parents.weekly(self))
+        self.spawn(mypage.sync(self))
         await remind.tick(self)
         await self.backup()
 
