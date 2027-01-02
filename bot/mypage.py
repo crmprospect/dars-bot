@@ -125,7 +125,7 @@ async def my_home(app, uid):
 
 
 def result(app, st, t) -> dict:
-    """Testning shu o‘quvchidagi natijasi: eng yaxshi urinish va oxirgisi."""
+    """Testning shu o‘quvchidagi natijasi: eng yaxshi urinish, oxirgisi va har urinishdagi xato savollar raqami (hali aytilmaydigan bo‘lsa None)."""
     db, at = app.db, app.db.attempts(t["id"], st["id"])
     if not at:
         return {"hist": []}
@@ -134,9 +134,9 @@ def result(app, st, t) -> dict:
     right, n = g.tally(t, m)
     ok = bool(t["exam"]) or p >= g.need(t)
     tell = not t["exam"] or db.fully_closed(t["id"])        # sertifikatda hamma guruh tugatgachgina: bir marta topshiriladi, raqamlar boshqalarga o‘tmasin
-    bad = lambda a: app.wrong(t, a) if tell and a and len(a) == len(t["types"]) else ""  # noqa: E731
+    bad = lambda a: app.wrong(t, a) if tell and len(a) == len(t["types"]) else None  # noqa: E731
     rows = lambda ts: [[a, b, rng.get(a, "")] for a, b in ts]  # noqa: E731
-    return {"hist": [[a["at"], a["pct"]] for a in at], "pct": p, "right": g.num(right), "all": n, "ok": ok, "bad": bad(sub["answers"]), "lastbad": bad(json.loads(at[-1]["answers"] or "[]")), "topics": rows(g.by_topic(t, m)),
+    return {"hist": [[a["at"], a["pct"], bad(json.loads(a["answers"] or "[]"))] for a in at], "pct": p, "right": g.num(right), "all": n, "ok": ok, "topics": rows(g.by_topic(t, m)),
             "last": rows(at[-1]["topics"]), "prev": at[-2]["topics"] if len(at) > 1 else [], "ball": ball(app, t, st["id"], {})}
 
 
